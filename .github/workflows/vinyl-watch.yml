@@ -1,10 +1,9 @@
-name: Vinyl Watch
+name: Vinyl Watch (old checker)
 
+# Replaced by "Daily crawl" (crawl.yml), which reads each store once a day for
+# everyone and publishes the map. This old checker no longer runs on a timer,
+# so stores aren't read twice; it can still be started by hand from Actions.
 on:
-  schedule:
-    # Twice a day: 8:00 and 16:00 Montreal time in winter (13:00 and 21:00 UTC).
-    # GitHub may start scheduled runs a few minutes late.
-    - cron: "0 13,21 * * *"
   workflow_dispatch: {}   # adds a "Run workflow" button for manual runs
 
 permissions:

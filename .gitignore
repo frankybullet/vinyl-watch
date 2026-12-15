@@ -7,3 +7,5 @@ data/
 *.db
 *.db-wal
 *.db-shm
+# static site written by vinyl.py export/daily (published by GitHub Actions)
+site/

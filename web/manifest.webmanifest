@@ -1,0 +1,13 @@
+{
+  "name": "Vinyl Watch",
+  "short_name": "Vinyl Watch",
+  "description": "Records from your Discogs wantlist, in record stores near you.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fbfaf8",
+  "theme_color": "#1d1b19",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

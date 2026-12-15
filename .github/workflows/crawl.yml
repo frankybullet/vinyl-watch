@@ -1,0 +1,80 @@
+name: Daily crawl
+
+# Once a day: copy the wantlists in users.yaml from Discogs, read each store
+# that is due (politely, once per day), match, send the owner's alerts, and
+# publish the map to Cloudflare Pages. The database is kept between runs as a
+# file on the "database" release of this repository.
+
+on:
+  schedule:
+    # 9:00 UTC = 4:00 in Montreal in winter (5:00 in summer), so it's fresh by morning.
+    # GitHub may start scheduled runs a little late.
+    - cron: "0 9 * * *"
+  workflow_dispatch: {}   # "Run workflow" button, e.g. after adding a friend to users.yaml
+
+permissions:
+  contents: write         # to save the database on the "database" release
+
+concurrency:
+  group: daily-crawl
+  cancel-in-progress: false
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: Get the database from the last run
+        run: |
+          mkdir -p data
+          if gh release view database > /dev/null 2>&1; then
+            gh release download database --pattern vinyl.db.gz --dir data
+            gunzip -f data/vinyl.db.gz
+          else
+            echo "No saved database yet: starting a fresh one (expect a big first alert)."
+          fi
+
+      - name: Crawl, match and build the site
+        env:
+          DISCOGS_USERNAME: ${{ secrets.DISCOGS_USERNAME }}
+          DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          BROWSER_MODE: ${{ vars.BROWSER_MODE }}
+        run: python vinyl.py daily site
+
+      - name: Save the database for the next run
+        if: always()
+        run: |
+          if [ ! -f data/vinyl.db ]; then echo "No database to save."; exit 0; fi
+          python -c "import sqlite3; c = sqlite3.connect('data/vinyl.db'); c.execute(\"VACUUM INTO 'data/upload.db'\")"
+          gzip -c data/upload.db > data/vinyl.db.gz
+          if ! gh release view database > /dev/null 2>&1; then
+            gh release create database --title "Database (updated daily)" --latest=false \
+              --notes "Saved by the Daily crawl workflow; read by the next run. Don't delete."
+          fi
+          gh release upload database data/vinyl.db.gz --clobber
+
+      - name: Publish the map
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "Cloudflare secrets aren't set up yet, so the map isn't published this time."
+            exit 0
+          fi
+          npx --yes wrangler@4 pages project create vinyl-watch --production-branch=main 2> /dev/null || true
+          npx --yes wrangler@4 pages deploy site --project-name=vinyl-watch --branch=main --commit-dirty=true

@@ -11,6 +11,11 @@ Vinyl Watch: central crawler, matching and search, from the command line.
   python vinyl.py match [USER]             re-match from the database only
   python vinyl.py search [USER] [--near LAT,LON] [--radius KM] [--kinds exact,title]
   python vinyl.py status                   stores, last crawl, items in stock
+  python vinyl.py export [DIR]             write the static map site (default: site/)
+  python vinyl.py daily [DIR] [--no-alerts]
+                                           what the daily GitHub run does: copy the
+                                           wantlists in users.yaml, crawl what's due,
+                                           match, alert, write the site
 
 The database is data/vinyl.db (or $VINYL_DB).
 """
@@ -37,6 +42,11 @@ def main(argv=None):
     s.add_argument("--radius", type=float, help="km")
     s.add_argument("--kinds", help="exact,other_pressing,title")
     sub.add_parser("status")
+    e = sub.add_parser("export")
+    e.add_argument("dir", nargs="?", default="site")
+    d = sub.add_parser("daily")
+    d.add_argument("dir", nargs="?", default="site")
+    d.add_argument("--no-alerts", action="store_true")
     args = ap.parse_args(argv)
 
     con = db.connect()
@@ -54,6 +64,12 @@ def main(argv=None):
         bad = [k for k, v in res.items() if v != "ok"]
         if bad:
             print(f"Not read this time: {', '.join(bad)}")
+    elif args.cmd == "export":
+        import publish
+        print(f"Site written to {args.dir}/ for: {', '.join(publish.export_site(con, args.dir, publish.site_users()))}")
+    elif args.cmd == "daily":
+        import publish
+        publish.daily(con, settings, args.dir, alerts=not args.no_alerts)
     elif args.cmd in ("sync", "match", "search") and not user:
         sys.exit("Give a Discogs username, or set DISCOGS_USERNAME.")
     elif args.cmd == "sync":

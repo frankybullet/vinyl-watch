@@ -31,17 +31,21 @@ from the stores. Adding users must not add requests to stores.
 | `matcher.py` | Matches wantlists against in-stock items, database only (word index + `watcher.match_item`). `sync_wantlist` copies a wantlist from Discogs. |
 | `search.py` | Area search: centre + radius and/or bbox; sorted by distance, match kind, price. |
 | `api.py` | Flask blueprint at `/api/v2` (search, stores, wantlist sync), registered in `app.py`. |
-| `vinyl.py` | Command line: seed, crawl, sync, match, search, status. |
+| `vinyl.py` | Command line: seed, crawl, sync, match, search, status, export, daily. |
+| `publish.py` | The daily routine (`daily`: sync users → crawl → match → owner alerts via ntfy/email → export) and the static site export (`export_site`). |
+| `web/vwsearch.js` | Area search in the browser for the static site; mirrors `search.py`. `tests/test_static.py` runs it in Node and checks it agrees with Python: change both together. |
+| `users.yaml` | Discogs usernames matched daily and published (owner = `DISCOGS_USERNAME`, always included). |
 | `app.py` + `web/index.html` | Old local Flask UI on http://localhost:5050 (reads stores directly). |
 | `web/map.html` | Map page at http://localhost:5050/map (Leaflet + OSM tiles, no build step). Reads only `/api/v2`. Bottom sheet on phones, side panel ≥900px. Store text is inserted with textContent only (never innerHTML) and links must be http(s). |
 | `db.py` | SQLite database: schema (with upgrades via `PRAGMA user_version`), store seeding, crawl schedule (`is_due`), catalogue saving (full vs partial crawls), wantlist, matches. |
 | `stores.yaml` | Store list with slug, address, lat/lon: the hand-edited **seed file** for the store registry (re-seeded on every `vinyl.py` command). Crawl settings at the bottom. |
 | `tests/` | `test_matching.py` (regression cases for false matches; must keep passing), `test_db.py`, `test_crawler.py` (fake websites in `fakes.py`, no network), `test_matcher.py`, `test_search.py` (incl. API). |
 | `phase0/` | One-off probe of which store endpoints answer from a cloud IP. |
-| `.github/workflows/vinyl-watch.yml` | Old twice-daily cloud run of `watcher.py`. |
+| `.github/workflows/crawl.yml` | **Daily crawl** (09:00 UTC): restores the database from the `database` release, runs `vinyl.py daily site`, saves the database back, deploys `site/` to Cloudflare Pages (project `vinyl-watch`). |
+| `.github/workflows/vinyl-watch.yml` | Old checker; schedule removed (manual only) so stores aren't read twice. |
 | `VERSION` | App version. Bump it when behaviour changes. |
 
-Local-only, never committed: `settings.json` (holds a token), `data/*.db`,
+Local-only, never committed: `settings.json` (holds a token), `data/*.db`, `site/`,
 `state.json`, `.venv/`, `__pycache__/`.
 
 ## Rules
@@ -72,6 +76,16 @@ found becomes a case in `tests/test_matching.py`.
 **New stores.** Extra Montreal stores that sell online may be found and tested
 without asking, but list every one added in the reply.
 
+## Hosting (option A, chosen 2026-12-15)
+
+Static site on Cloudflare Pages, built by the daily GitHub Actions run; no
+server. The repo is private (so no free GitHub Pages); Actions budget is 2,000
+min/month and a crawl takes ~35 min, so keep it to one crawl a day. Repository
+secrets: `DISCOGS_TOKEN`, `DISCOGS_USERNAME`, `CLOUDFLARE_API_TOKEN`,
+`CLOUDFLARE_ACCOUNT_ID`; optional `NTFY_TOPIC`, `SMTP_*`, `EMAIL_TO`. The local
+app (`/map`) and the static site share `web/map.html`: it uses
+`data/site.json` if present (static mode), else `/api/v2`.
+
 ## Running things
 
 ```bash
@@ -86,6 +100,7 @@ python vinyl.py crawl                     # crawl the stores that are due, then 
 python vinyl.py crawl --store le-vacarme --force   # one store, ignoring the schedule
 python vinyl.py search --near 45.52,-73.58 --radius 3
 python vinyl.py status                    # last crawl and stock per store
+python vinyl.py export site               # write the static site to site/ (preview: cd site && python -m http.server)
 ```
 
 **Crawl semantics.** A failed crawl saves nothing (the previous catalogue

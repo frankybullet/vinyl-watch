@@ -1,5 +1,10 @@
 # Vinyl Watch — Montreal
 
+> **New (v2): the map.** Every morning a GitHub Actions job reads each store once,
+> matches your Discogs wantlist, and publishes a map page to Cloudflare Pages that
+> works on your phone. Setup is in **"The map online"** at the end of this file.
+> The instructions below are for the older version that runs on your computer.
+
 Shows which records from your Discogs wantlist (`francois19987`) are in stock
 at Montreal record stores, in a web page on your own computer.
 
@@ -151,3 +156,31 @@ From then on, it runs by itself at about 8 AM and 4 PM.
   read" in the email and the log; the others keep working.
 - A private repo gets 2,000 free GitHub Actions minutes per month, which is
   far more than this uses.
+
+## The map online (v2)
+
+The **Daily crawl** workflow (`.github/workflows/crawl.yml`) runs every morning:
+it copies the wantlists in `users.yaml` from Discogs, reads each store once,
+matches, sends your ntfy/email alert for new records (if set up), and publishes
+the map to Cloudflare Pages. The old twice-daily checker no longer runs by itself.
+
+**One-time setup**
+1. Create a free account at **dash.cloudflare.com** (no credit card needed).
+2. **Account ID:** on the Cloudflare dashboard home, open the **⋯** menu next to
+   your account name and choose **Copy account ID** (it's also shown on the
+   Workers & Pages overview).
+3. **API token:** click the profile icon (top right) → **My Profile → API Tokens →
+   Create Token → Create Custom Token**. Name it "Vinyl Watch", and under
+   *Permissions* choose **Account → Cloudflare Pages → Edit**. Continue → Create,
+   then copy the token (it's shown only once).
+4. On GitHub: **Settings → Secrets and variables → Actions → New repository
+   secret**. Add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Check that
+   `DISCOGS_TOKEN` and `DISCOGS_USERNAME` are there too.
+5. **Actions → Daily crawl → Run workflow.** The first run takes about 40 minutes.
+   When it's done, your map is at **https://vinyl-watch.pages.dev** (Cloudflare
+   shows the exact address under Workers & Pages → vinyl-watch).
+
+On your phone, open the address and use **Add to Home Screen** to get an app icon.
+
+**Friends:** add their Discogs username to `users.yaml` (their wantlist must be
+public), commit, push, and run the workflow (or wait for the next morning).

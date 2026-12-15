@@ -138,6 +138,11 @@ def map_page():
     return send_file(ROOT / "web" / "map.html")
 
 
+@app.get("/<any('vwsearch.js', 'manifest.webmanifest', 'icon.svg'):name>")
+def web_asset(name):
+    return send_file(ROOT / "web" / name)
+
+
 @app.get("/api/state")
 def api_state():
     s = load_settings()

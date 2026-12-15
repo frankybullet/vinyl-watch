@@ -9,6 +9,11 @@
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="vwsearch.js"></script>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
   :root {
     --ink: #1d1b19; --muted: #6b655e; --line: #e4dfd8; --paper: #fbfaf8; --card: #fff;
@@ -198,6 +203,8 @@ const state = {
   mode: "circle",              // "circle" (point + radius) or "area" (visible map)
   radiusIdx: Number(LS.getItem("vw.radiusIdx") ?? 4),
   stores: [], storeMarkers: {}, lastBbox: null, selected: null, searching: false,
+  site: null,                  // published static site: data/site.json (null = local app with /api/v2)
+  userData: {},                // static mode: user (lowercase) -> data/users/<user>.json
 };
 
 // ------------------------------------------------------------- helpers
@@ -329,22 +336,45 @@ function inAreaText(slug) {
 }
 
 // ------------------------------------------------------------- search
-function params() {
-  const p = new URLSearchParams({ user: state.user });
+function options() {
+  const o = { kinds: null, types: null, maxPrice: null, lat: null, lon: null, radiusKm: null, bbox: null };
   const kinds = [...document.querySelectorAll("input[name=kind]:checked")].map((x) => x.value);
-  if (kinds.length < 3) p.set("kinds", kinds.join(",") || "none");
+  if (kinds.length < 3) o.kinds = kinds;
   const st = [...document.querySelectorAll("input[name=stype]:checked")].map((x) => x.value);
-  if (st.length === 1) p.set("types", st[0] === "discogs" ? "discogs" : "shopify,woocommerce,auto");
-  const mp = $("maxPrice").value;
-  if (mp && Number(mp) > 0) p.set("max_price", mp);
-  if (state.point) { p.set("lat", state.point.lat.toFixed(5)); p.set("lon", state.point.lon.toFixed(5)); }
+  if (st.length === 1) o.types = st[0] === "discogs" ? ["discogs"] : ["shopify", "woocommerce", "auto"];
+  const mp = Number($("maxPrice").value);
+  if (mp > 0) o.maxPrice = mp;
+  if (state.point) { o.lat = +state.point.lat.toFixed(5); o.lon = +state.point.lon.toFixed(5); }
   if (state.mode === "area") {
     const b = map.getBounds();
-    p.set("bbox", [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map((x) => x.toFixed(5)).join(","));
+    o.bbox = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map((x) => +x.toFixed(5));
   } else if (state.point) {
-    p.set("radius_km", RADII[state.radiusIdx]);
+    o.radiusKm = RADII[state.radiusIdx];
   }
+  return o;
+}
+
+function params(o) {
+  const p = new URLSearchParams({ user: state.user });
+  if (o.kinds) p.set("kinds", o.kinds.join(","));
+  if (o.types) p.set("types", o.types.join(","));
+  if (o.maxPrice) p.set("max_price", o.maxPrice);
+  if (o.lat != null) { p.set("lat", o.lat); p.set("lon", o.lon); }
+  if (o.bbox) p.set("bbox", o.bbox.join(","));
+  if (o.radiusKm != null) p.set("radius_km", o.radiusKm);
   return p;
+}
+
+// Static site: the user's published matches, searched in the browser.
+async function staticSearch(o) {
+  const key = state.user.toLowerCase();
+  if (!state.userData[key]) {
+    const r = await fetch(`data/users/${encodeURIComponent(key)}.json`, { cache: "no-cache" });
+    if (r.status === 404) { const e = new Error("not published"); e.status = 404; throw e; }
+    if (!r.ok) throw new Error(`couldn't load the results (${r.status})`);
+    state.userData[key] = await r.json();
+  }
+  return VWSearch.search(state.stores, state.userData[key].matches, o);
 }
 
 let searchSeq = 0;
@@ -356,7 +386,8 @@ async function runSearch() {
   const seq = ++searchSeq;
   $("sub").textContent = "Searching…";
   try {
-    const data = await api("/api/v2/search?" + params());
+    const o = options();
+    const data = state.site ? await staticSearch(o) : await api("/api/v2/search?" + params(o));
     if (seq !== searchSeq) return;               // a newer search has started
     state.lastResult = data;
     drawPins(data.stores);
@@ -382,6 +413,7 @@ function renderResults(data) {
     ? `${data.total} record${data.total > 1 ? "s" : ""} in ${nStores} store${nStores > 1 ? "s" : ""}`
     : "No wantlist records here";
   $("sub").textContent = `${where()} · ${data.stores.length} store${data.stores.length === 1 ? "" : "s"} searched`;
+  if (data.results.length > 500) data.results = data.results.slice(0, 500);
   if (!data.stores.length) {
     box.append(el("div", { class: "empty" }, "No record stores in this area yet.", el("br"), "Try a bigger distance, or zoom out and tap “Search this area”."));
     return;
@@ -437,6 +469,14 @@ function renderNeedUser() {
     " to start."));
 }
 function renderNeedSync() {
+  if (state.site) {
+    $("summary").textContent = "Not on this Vinyl Watch yet";
+    $("sub").textContent = "";
+    $("results").replaceChildren(el("div", { class: "empty" },
+      `${state.user}'s wantlist isn't checked here yet.`, el("br"),
+      "Ask the owner to add the username; it then appears after the next daily update."));
+    return;
+  }
   $("summary").textContent = "Wantlist not loaded yet";
   $("sub").textContent = "";
   $("results").replaceChildren(el("div", { class: "empty" }, `Vinyl Watch doesn't have ${state.user}'s wantlist yet.`, el("br"),
@@ -553,7 +593,7 @@ $("placeForm").addEventListener("submit", async (e) => {
   box.replaceChildren(el("button", { disabled: true }, "Looking up…"));
   box.classList.remove("hidden");
   try {
-    const d = await api("/api/v2/geocode?q=" + encodeURIComponent(q));
+    const d = state.site ? await nominatim(q) : await api("/api/v2/geocode?q=" + encodeURIComponent(q));
     if (!d.places.length) { box.replaceChildren(el("button", { disabled: true }, "No place found.")); return; }
     box.replaceChildren(...d.places.map((p) => el("button", { onclick: () => {
       box.classList.add("hidden");
@@ -564,6 +604,15 @@ $("placeForm").addEventListener("submit", async (e) => {
     box.replaceChildren(el("button", { disabled: true }, err.message));
   }
 });
+// Static site: OpenStreetMap's address search, one lookup per press of Enter.
+async function nominatim(q) {
+  const u = new URL("https://nominatim.openstreetmap.org/search");
+  for (const [k, v] of Object.entries({ q, format: "json", limit: 5, countrycodes: "ca",
+                                         viewbox: "-74.1,45.75,-73.3,45.35", bounded: 0 })) u.searchParams.set(k, v);
+  const r = await fetch(u, { headers: { "Accept-Language": navigator.language || "fr-CA" } });
+  if (!r.ok) throw new Error("address lookup is unavailable right now");
+  return { places: (await r.json()).map((x) => ({ name: x.display_name, lat: +x.lat, lon: +x.lon })) };
+}
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".places") && !e.target.closest("#placeForm")) $("places").classList.add("hidden");
 });
@@ -588,8 +637,18 @@ $("locate").addEventListener("click", () => locate());
 (async function start() {
   updateCircle();
   try {
-    const [cfg, st] = await Promise.all([api("/api/v2/config"), api("/api/v2/stores")]);
-    state.stores = st.stores;
+    let cfg;
+    const site = await fetch("data/site.json", { cache: "no-cache" }).then((r) => r.ok ? r.json() : null).catch(() => null);
+    if (site) {
+      state.site = cfg = site;
+      state.stores = await fetch("data/stores.json", { cache: "no-cache" }).then((r) => r.json());
+      $("sync").classList.add("hidden");
+      $("syncMsg").textContent = `Wantlists are refreshed every day (last update ${ago(site.generated_at).replace("read ", "")}).`;
+    } else {
+      const st = await api("/api/v2/stores");
+      cfg = await api("/api/v2/config");
+      state.stores = st.stores;
+    }
     if (!state.user && cfg.default_user) { state.user = cfg.default_user; $("user").value = state.user; LS.setItem("vw.user", state.user); }
   } catch (e) {
     renderMessage("Can't reach the Vinyl Watch server: " + e.message, true);

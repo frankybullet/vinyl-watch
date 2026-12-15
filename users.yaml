@@ -1,0 +1,7 @@
+# Discogs usernames whose wantlists are matched every day and published on the
+# map. Their wantlists must be public on Discogs (Settings > Privacy). The
+# owner's username (the DISCOGS_USERNAME secret) is always included.
+#
+# To add a friend: add a line "  - theirusername", commit and push. They show
+# up after the next daily run (or run the "Daily crawl" workflow by hand).
+users: []
