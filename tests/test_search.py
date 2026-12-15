@@ -168,3 +168,24 @@ def test_api_sync_is_rate_limited(client, monkeypatch):
                                                                  "new_matches": 0}
     assert client.post("/api/v2/wantlist/me/sync").status_code == 429
     assert calls == ["me"]
+
+
+def test_api_config(client, monkeypatch):
+    monkeypatch.setenv("DISCOGS_USERNAME", "someone")
+    assert client.get("/api/v2/config").get_json()["default_user"] == "someone"
+
+
+def test_api_geocode_is_cached(client, monkeypatch):
+    import api
+    api._geo_cache.clear()
+    calls = []
+    monkeypatch.setattr(api, "_nominatim", lambda q: calls.append(q) or [{"name": "Somewhere", "lat": 45.5, "lon": -73.6}])
+    assert client.get("/api/v2/geocode?q=1373 Mont-Royal Est").get_json()["places"][0]["lat"] == 45.5
+    client.get("/api/v2/geocode?q=1373  mont-royal est")      # same address, other spacing/case
+    assert len(calls) == 1
+    assert client.get("/api/v2/geocode?q=ab").status_code == 400
+
+
+def test_map_page_served(client):
+    r = client.get("/map")
+    assert r.status_code == 200 and b"Search this area" in r.data

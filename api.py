@@ -8,11 +8,16 @@ Search API (Flask blueprint), mounted at /api/v2 by app.py.
   GET  /api/v2/stores                     every store pin, with last read time
   POST /api/v2/wantlist/NAME/sync         copy NAME's wantlist from Discogs, then
                                           match it against the database
+  GET  /api/v2/config                     defaults for the map page
+  GET  /api/v2/geocode?q=ADDRESS          address -> lat/lon (OpenStreetMap Nominatim,
+                                          cached, at most one lookup per second)
 
 Everything reads the database; nothing here contacts a store.
 """
 
+import os
 import re
+import threading
 import time
 
 from flask import Blueprint, current_app, jsonify, request
@@ -20,6 +25,7 @@ from flask import Blueprint, current_app, jsonify, request
 import db
 import matcher
 import search as searchmod
+import watcher
 
 bp = Blueprint("api_v2", __name__)
 
@@ -131,3 +137,47 @@ def api_sync(user):
     finally:
         con.close()
     return jsonify(ok=True, wantlist_size=n, new_matches=len(new))
+
+
+@bp.get("/config")
+def api_config():
+    return jsonify(ok=True, default_user=os.environ.get("DISCOGS_USERNAME", ""),
+                   default_center={"lat": 45.5225, "lon": -73.5800})
+
+
+# Address lookups go through the server so they carry an honest user agent, are
+# cached, and respect Nominatim's limit of one request per second.
+NOMINATIM = "https://nominatim.openstreetmap.org/search"
+_geo_cache = {}
+_geo_lock = threading.Lock()
+_geo_last = [0.0]
+
+
+def _nominatim(q):
+    with _geo_lock:
+        wait = _geo_last[0] + 1.1 - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _geo_last[0] = time.monotonic()
+        r = watcher.session.get(NOMINATIM, timeout=(5, 15), params={
+            "q": q, "format": "json", "limit": 5, "countrycodes": "ca",
+            "viewbox": "-74.1,45.75,-73.3,45.35", "bounded": 0})
+    r.raise_for_status()
+    return [{"name": x.get("display_name", ""), "lat": float(x["lat"]), "lon": float(x["lon"])}
+            for x in r.json()]
+
+
+@bp.get("/geocode")
+def api_geocode():
+    q = " ".join(request.args.get("q", "").split())[:200]
+    if len(q) < 3:
+        return bad("type at least 3 characters")
+    key = q.lower()
+    if key not in _geo_cache:
+        try:
+            _geo_cache[key] = _nominatim(q)
+        except Exception:
+            return bad("address lookup is unavailable right now", 502)
+        if len(_geo_cache) > 500:
+            _geo_cache.pop(next(iter(_geo_cache)))
+    return jsonify(ok=True, places=_geo_cache[key])

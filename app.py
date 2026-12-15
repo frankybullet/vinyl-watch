@@ -133,6 +133,11 @@ def index():
     return send_file(ROOT / "web" / "index.html")
 
 
+@app.get("/map")
+def map_page():
+    return send_file(ROOT / "web" / "map.html")
+
+
 @app.get("/api/state")
 def api_state():
     s = load_settings()
@@ -226,7 +231,7 @@ def api_toggle_store():
 if __name__ == "__main__":
     threading.Thread(target=scheduler, daemon=True).start()
     url = f"http://localhost:{PORT}"
-    print(f"\n  Vinyl Watch v{VERSION} is running at {url}\n  (leave this window open; Ctrl+C to stop)\n")
+    print(f"\n  Vinyl Watch v{VERSION} is running at {url}\n  Map: {url}/map\n  (leave this window open; Ctrl+C to stop)\n")
     def open_browser():
         import shutil, subprocess
         try:

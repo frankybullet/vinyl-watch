@@ -32,7 +32,8 @@ from the stores. Adding users must not add requests to stores.
 | `search.py` | Area search: centre + radius and/or bbox; sorted by distance, match kind, price. |
 | `api.py` | Flask blueprint at `/api/v2` (search, stores, wantlist sync), registered in `app.py`. |
 | `vinyl.py` | Command line: seed, crawl, sync, match, search, status. |
-| `app.py` + `web/index.html` | Current local Flask UI on http://localhost:5050. |
+| `app.py` + `web/index.html` | Old local Flask UI on http://localhost:5050 (reads stores directly). |
+| `web/map.html` | Map page at http://localhost:5050/map (Leaflet + OSM tiles, no build step). Reads only `/api/v2`. Bottom sheet on phones, side panel ≥900px. Store text is inserted with textContent only (never innerHTML) and links must be http(s). |
 | `db.py` | SQLite database: schema (with upgrades via `PRAGMA user_version`), store seeding, crawl schedule (`is_due`), catalogue saving (full vs partial crawls), wantlist, matches. |
 | `stores.yaml` | Store list with slug, address, lat/lon: the hand-edited **seed file** for the store registry (re-seeded on every `vinyl.py` command). Crawl settings at the bottom. |
 | `tests/` | `test_matching.py` (regression cases for false matches; must keep passing), `test_db.py`, `test_crawler.py` (fake websites in `fakes.py`, no network), `test_matcher.py`, `test_search.py` (incl. API). |
@@ -77,7 +78,7 @@ without asking, but list every one added in the reply.
 pip install -r requirements.txt          # requests, PyYAML, Flask
 pip install pytest                        # for tests
 python -m pytest tests                    # or: python tests/test_matching.py
-python app.py                             # local UI on :5050
+python app.py                             # local UI on :5050, map on :5050/map
 python watcher.py                         # one full check (needs the env vars)
 python vinyl.py seed                      # stores.yaml -> database (data/vinyl.db)
 python vinyl.py sync                      # copy $DISCOGS_USERNAME's wantlist, then match

@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d1b19">
+<title>Vinyl Watch — map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  :root {
+    --ink: #1d1b19; --muted: #6b655e; --line: #e4dfd8; --paper: #fbfaf8; --card: #fff;
+    --accent: #d2452c; --accent-ink: #fff; --me: #2f6fde; --exact: #1f7a4d; --other: #b07a12; --title: #6b655e;
+    --sheet-peek: 132px; --radius: 14px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  #map { position: fixed; inset: 0; z-index: 0; }
+
+  /* Top bar: address search + locate */
+  .topbar { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; z-index: 500;
+            display: flex; gap: 8px; max-width: 560px; }
+  .topbar form { flex: 1; display: flex; background: var(--card); border-radius: 999px;
+                 box-shadow: 0 2px 10px rgba(0,0,0,.18); overflow: hidden; }
+  .topbar input { flex: 1; border: 0; padding: 12px 16px; outline: none; background: transparent; min-width: 0; }
+  .topbar form button { border: 0; background: transparent; padding: 0 16px; color: var(--muted); }
+  .round { width: 46px; height: 46px; flex: none; border: 0; border-radius: 50%; background: var(--card);
+           box-shadow: 0 2px 10px rgba(0,0,0,.18); display: grid; place-items: center; }
+  .round svg { width: 22px; height: 22px; }
+  .round.on { color: var(--me); }
+  .places { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 54px); left: 12px; z-index: 501;
+            width: min(560px, calc(100% - 24px)); background: var(--card); border-radius: var(--radius);
+            box-shadow: 0 6px 24px rgba(0,0,0,.2); overflow: hidden; }
+  .places button { display: block; width: 100%; text-align: left; border: 0; background: none;
+                   padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .places button:hover { background: var(--paper); }
+
+  /* "Search this area" */
+  #searchArea { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 62px); left: 50%;
+                transform: translateX(-50%); z-index: 499; border: 0; border-radius: 999px;
+                background: var(--ink); color: #fff; padding: 10px 18px; font-weight: 600;
+                box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+
+  /* Pins */
+  .pin { min-width: 30px; height: 30px; padding: 0 7px; border-radius: 15px; display: grid; place-items: center;
+         font-weight: 700; font-size: 13px; border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.35);
+         background: #fff; color: var(--muted); transform: translate(-50%, -50%); white-space: nowrap; }
+  .pin.has { background: var(--accent); color: var(--accent-ink); }
+  .pin.out { opacity: .45; }
+  .pin.sel { outline: 3px solid var(--ink); }
+  .me-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--me); border: 3px solid #fff;
+            box-shadow: 0 0 0 6px rgba(47,111,222,.25); transform: translate(-50%, -50%); }
+  .picked { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; background: var(--ink); border: 3px solid #fff;
+            transform: translate(-50%, -100%) rotate(-45deg); box-shadow: 0 1px 5px rgba(0,0,0,.4); }
+  .leaflet-div-icon { background: none; border: 0; }
+  .leaflet-bottom { bottom: var(--sheet-peek); }   /* keep the map credit above the sheet */
+  .leaflet-popup-content { margin: 12px 14px; font-size: 14px; }
+  .popbtn { margin-top: 8px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; padding: 7px 14px; }
+
+  /* Bottom sheet (side panel on wide screens) */
+  #sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 600; height: 88vh; height: 88dvh;
+           background: var(--paper); border-radius: 18px 18px 0 0; box-shadow: 0 -4px 24px rgba(0,0,0,.18);
+           display: flex; flex-direction: column; transition: transform .25s ease;
+           transform: translateY(calc(100% - var(--sheet-peek))); touch-action: none; }
+  #sheet.half { transform: translateY(45%); }
+  #sheet.full { transform: translateY(0); }
+  #sheet.dragging { transition: none; }
+  .grab { padding: 8px 16px 0; cursor: grab; flex: none; }
+  .handle { width: 40px; height: 5px; border-radius: 3px; background: #cfc8bf; margin: 0 auto 10px; }
+  #summary { font-weight: 650; font-size: 17px; }
+  #sub { color: var(--muted); font-size: 13px; margin-top: 2px; min-height: 18px; }
+  .tabs { display: flex; gap: 6px; padding: 10px 16px 8px; flex: none; }
+  .tabs button { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 6px 14px; font-size: 14px; }
+  .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .body { flex: 1; overflow-y: auto; padding: 0 16px 32px; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+  .hidden { display: none !important; }
+
+  .store { margin-top: 14px; }
+  .store-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; cursor: pointer;
+                padding: 6px 0; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--paper); }
+  .store-head b { font-size: 15px; }
+  .store-head small { color: var(--muted); white-space: nowrap; }
+  .store-meta { color: var(--muted); font-size: 12px; margin: 4px 0 2px; }
+  .store-meta a { color: inherit; }
+  .rec { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .rec img, .rec .noimg { width: 56px; height: 56px; border-radius: 6px; object-fit: cover; flex: none; background: #eee; }
+  .rec .mid { flex: 1; min-width: 0; }
+  .rec .t { font-weight: 600; font-size: 14px; }
+  .rec .l { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rec .right { text-align: right; flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .price { font-weight: 700; font-size: 14px; }
+  .view { font-size: 13px; color: var(--accent); text-decoration: none; font-weight: 600; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; margin-top: 3px;
+           border: 1px solid currentColor; }
+  .badge.exact { color: var(--exact); } .badge.other_pressing { color: var(--other); } .badge.title { color: var(--title); }
+
+  fieldset { border: 0; padding: 0; margin: 16px 0 0; min-width: 0; }
+  legend { font-weight: 650; font-size: 14px; margin-bottom: 8px; padding: 0; }
+  label.check { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 15px; }
+  label.check input { width: 20px; height: 20px; accent-color: var(--ink); }
+  .hint { color: var(--muted); font-size: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row input[type=text], .row input[type=number] { flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--card); min-width: 0; }
+  .btn { border: 0; border-radius: 10px; background: var(--ink); color: #fff; padding: 10px 14px; font-weight: 600; white-space: nowrap; }
+  .btn:disabled { opacity: .5; }
+  input[type=range] { width: 100%; accent-color: var(--ink); }
+  .empty { color: var(--muted); padding: 24px 0; text-align: center; font-size: 14px; line-height: 1.5; }
+  .err { color: var(--accent); }
+
+  @media (min-width: 900px) {
+    #sheet, #sheet.half, #sheet.full { top: 0; bottom: 0; left: 0; right: auto; width: 400px; height: 100%;
+             border-radius: 0; transform: none; box-shadow: 4px 0 24px rgba(0,0,0,.12); }
+    .handle { display: none; }
+    .leaflet-bottom { bottom: 0; }
+    .grab { cursor: default; padding-top: 16px; }
+    .topbar, .places { left: 416px; }
+    #searchArea { left: calc(50% + 200px); }
+  }
+</style>
+</head>
+<body>
+<div id="map" aria-label="Map of record stores"></div>
+
+<div class="topbar">
+  <form id="placeForm" role="search">
+    <input id="placeInput" type="text" placeholder="Search an address or place" autocomplete="off" aria-label="Address or place">
+    <button type="submit" aria-label="Search address">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
+  </form>
+  <button id="locate" class="round" title="Find me" aria-label="Find my location">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+  </button>
+</div>
+<div id="places" class="places hidden"></div>
+<button id="searchArea" class="hidden">Search this area</button>
+
+<section id="sheet" aria-label="Results and options">
+  <div class="grab" id="grab">
+    <div class="handle"></div>
+    <div id="summary">Vinyl Watch</div>
+    <div id="sub"></div>
+  </div>
+  <div class="tabs">
+    <button data-tab="results" class="on">Records</button>
+    <button data-tab="options">Options</button>
+  </div>
+  <div class="body" id="body">
+    <div id="results"></div>
+    <div id="options" class="hidden">
+      <fieldset>
+        <legend>Discogs wantlist</legend>
+        <div class="row">
+          <input id="user" type="text" placeholder="Discogs username" autocomplete="username" spellcheck="false">
+          <button id="sync" class="btn">Load wantlist</button>
+        </div>
+        <div class="hint" id="syncMsg">Copies your wantlist from Discogs (public wantlists only).</div>
+      </fieldset>
+      <fieldset>
+        <legend>Distance: <span id="radiusLabel"></span></legend>
+        <input id="radius" type="range" min="0" max="12" step="1" aria-label="Search radius">
+        <div class="hint">Around your position or the place you picked. "Search this area" uses what the map shows instead.</div>
+      </fieldset>
+      <fieldset>
+        <legend>Match</legend>
+        <label class="check"><input type="checkbox" name="kind" value="exact" checked> Exact pressing <span class="hint">(Discogs shops)</span></label>
+        <label class="check"><input type="checkbox" name="kind" value="other_pressing" checked> Other pressing <span class="hint">(Discogs shops)</span></label>
+        <label class="check"><input type="checkbox" name="kind" value="title" checked> Title match <span class="hint">(store websites; check the pressing)</span></label>
+      </fieldset>
+      <fieldset>
+        <legend>Stores</legend>
+        <label class="check"><input type="checkbox" name="stype" value="discogs" checked> Shops selling on Discogs</label>
+        <label class="check"><input type="checkbox" name="stype" value="web" checked> Shops with their own website</label>
+      </fieldset>
+      <fieldset>
+        <legend>Maximum price</legend>
+        <div class="row"><input id="maxPrice" type="number" min="1" step="1" placeholder="Any price" inputmode="numeric"><span>$</span></div>
+      </fieldset>
+    </div>
+  </div>
+</section>
+
+<script>
+"use strict";
+const RADII = [0.5, 1, 1.5, 2, 3, 4, 5, 7.5, 10, 15, 20, 30, 50];   // km, slider steps
+const KIND_LABEL = { exact: "Exact pressing", other_pressing: "Other pressing", title: "Title match" };
+const LS = window.localStorage;
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  user: LS.getItem("vw.user") || "",
+  point: null,                 // {lat, lon, source: "me" | "picked" | "default"}
+  mode: "circle",              // "circle" (point + radius) or "area" (visible map)
+  radiusIdx: Number(LS.getItem("vw.radiusIdx") ?? 4),
+  stores: [], storeMarkers: {}, lastBbox: null, selected: null, searching: false,
+};
+
+// ------------------------------------------------------------- helpers
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return n;
+}
+const safeUrl = (u) => (typeof u === "string" && /^https?:\/\//i.test(u)) ? u : null;
+const km = (d) => d == null ? "" : d < 1 ? `${Math.round(d * 1000)} m` : `${+d.toFixed(d < 10 ? 1 : 0)} km`;
+function ago(iso) {
+  if (!iso) return "not read yet";
+  const h = (Date.now() - new Date(iso).getTime()) / 3.6e6;
+  if (h < 1) return "read less than an hour ago";
+  if (h < 48) return `read ${Math.round(h)} h ago`;
+  return `read ${Math.round(h / 24)} days ago`;
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  let data = {};
+  try { data = await r.json(); } catch { /* not JSON */ }
+  if (!r.ok || data.ok === false) {
+    const e = new Error(data.error || `request failed (${r.status})`);
+    e.status = r.status; throw e;
+  }
+  return data;
+}
+
+// ------------------------------------------------------------- map
+const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([45.5225, -73.58], 13);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+}).addTo(map);
+if (window.matchMedia("(min-width: 900px)").matches) L.control.zoom({ position: "bottomright" }).addTo(map);
+
+const circle = L.circle([45.5225, -73.58], { radius: 1000, color: "#1d1b19", weight: 1.5, fillOpacity: 0.06, interactive: false });
+let pointMarker = null;
+
+function setPoint(lat, lon, source, { fly = true } = {}) {
+  state.point = { lat, lon, source };
+  state.mode = "circle";
+  if (pointMarker) pointMarker.remove();
+  const icon = L.divIcon({ className: "", html: `<div class="${source === "me" ? "me-dot" : "picked"}"></div>`, iconSize: [0, 0] });
+  pointMarker = L.marker([lat, lon], { icon, draggable: source !== "me", keyboard: false, zIndexOffset: 1000 }).addTo(map);
+  pointMarker.on("dragend", () => {
+    const p = pointMarker.getLatLng();
+    setPoint(p.lat, p.lng, "picked", { fly: false });
+  });
+  $("locate").classList.toggle("on", source === "me");
+  updateCircle();
+  if (fly) { flying(); map.flyToBounds(circle.getBounds(), { padding: [30, 30], duration: 0.6 }); }
+  if (source === "picked") LS.setItem("vw.point", JSON.stringify(state.point));
+  hideSearchArea();
+  runSearch();
+}
+
+function updateCircle() {
+  const r = RADII[state.radiusIdx];
+  $("radiusLabel").textContent = `within ${km(r)}`;
+  if (!state.point || state.mode !== "circle") { circle.remove(); return; }
+  circle.setLatLng([state.point.lat, state.point.lon]).setRadius(r * 1000).addTo(map);
+}
+
+// "Search this area" appears when the user drags or zooms the map themselves.
+let flyingUntil = 0;                       // our own map moves don't count
+function flying(ms = 1500) { flyingUntil = Date.now() + ms; }
+const offerArea = () => { if (Date.now() > flyingUntil) $("searchArea").classList.remove("hidden"); };
+map.on("dragend", offerArea);
+map.on("zoomend", offerArea);
+function hideSearchArea() { $("searchArea").classList.add("hidden"); }
+$("searchArea").addEventListener("click", () => {
+  state.mode = "area";
+  updateCircle();
+  $("searchArea").classList.add("hidden");
+  runSearch();
+});
+
+// Tap the map: offer to search from there.
+map.on("click", (e) => {
+  const btn = el("button", { class: "popbtn", onclick: () => { map.closePopup(); setPoint(e.latlng.lat, e.latlng.lng, "picked", { fly: false }); } }, "Search from here");
+  L.popup({ closeButton: false }).setLatLng(e.latlng).setContent(el("div", {}, btn)).openOn(map);
+});
+
+// ------------------------------------------------------------- store pins
+function drawPins(areaStores) {
+  const inArea = new Map((areaStores || []).map((s) => [s.slug, s]));
+  for (const s of state.stores) {
+    const a = inArea.get(s.slug);
+    const n = a ? a.matches : 0;
+    const cls = ["pin", n ? "has" : "", a ? "" : "out", state.selected === s.slug ? "sel" : ""].join(" ");
+    const icon = L.divIcon({ className: "", html: `<div class="${cls}">${n || "♪"}</div>`, iconSize: [0, 0] });
+    let m = state.storeMarkers[s.slug];
+    if (!m) {
+      m = L.marker([s.lat, s.lon], { icon, title: s.name, riseOnHover: true }).addTo(map);
+      m.on("click", () => selectStore(s.slug, { fromMap: true }));
+      state.storeMarkers[s.slug] = m;
+    } else {
+      m.setIcon(icon);
+    }
+    m.setZIndexOffset(n ? 500 : 0);
+  }
+}
+
+function selectStore(slug, { fromMap = false } = {}) {
+  state.selected = slug;
+  drawPins(state.lastResult?.stores);
+  const s = state.stores.find((x) => x.slug === slug);
+  if (!fromMap && s) { flying(); map.flyTo([s.lat, s.lon], Math.max(map.getZoom(), 15), { duration: 0.5 }); }
+  showTab("results");
+  const group = document.querySelector(`[data-store="${CSS.escape(slug)}"]`);
+  if (group) {
+    if (sheetState === "peek") setSheet("half");
+    group.scrollIntoView({ behavior: "smooth", block: "start" });
+  } else if (s) {
+    L.popup({ closeButton: false }).setLatLng([s.lat, s.lon])
+      .setContent(el("div", {}, el("b", {}, s.name), el("br"), s.address || "", el("br"),
+        el("small", {}, inAreaText(slug)))).openOn(map);
+  }
+}
+function inAreaText(slug) {
+  const a = state.lastResult?.stores?.find((x) => x.slug === slug);
+  return a ? "No wantlist records here right now." : "Outside the search area.";
+}
+
+// ------------------------------------------------------------- search
+function params() {
+  const p = new URLSearchParams({ user: state.user });
+  const kinds = [...document.querySelectorAll("input[name=kind]:checked")].map((x) => x.value);
+  if (kinds.length < 3) p.set("kinds", kinds.join(",") || "none");
+  const st = [...document.querySelectorAll("input[name=stype]:checked")].map((x) => x.value);
+  if (st.length === 1) p.set("types", st[0] === "discogs" ? "discogs" : "shopify,woocommerce,auto");
+  const mp = $("maxPrice").value;
+  if (mp && Number(mp) > 0) p.set("max_price", mp);
+  if (state.point) { p.set("lat", state.point.lat.toFixed(5)); p.set("lon", state.point.lon.toFixed(5)); }
+  if (state.mode === "area") {
+    const b = map.getBounds();
+    p.set("bbox", [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map((x) => x.toFixed(5)).join(","));
+  } else if (state.point) {
+    p.set("radius_km", RADII[state.radiusIdx]);
+  }
+  return p;
+}
+
+let searchSeq = 0;
+async function runSearch() {
+  if (!state.user) { renderNeedUser(); drawPins([]); return; }
+  const kinds = document.querySelectorAll("input[name=kind]:checked").length;
+  const types = document.querySelectorAll("input[name=stype]:checked").length;
+  if (!kinds || !types) { renderMessage("Tick at least one match type and one kind of store in Options."); drawPins([]); return; }
+  const seq = ++searchSeq;
+  $("sub").textContent = "Searching…";
+  try {
+    const data = await api("/api/v2/search?" + params());
+    if (seq !== searchSeq) return;               // a newer search has started
+    state.lastResult = data;
+    drawPins(data.stores);
+    renderResults(data);
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    if (e.status === 404) renderNeedSync();
+    else renderMessage(e.message, true);
+  }
+}
+
+function where() {
+  if (state.mode === "area") return "in this area";
+  const src = state.point?.source === "me" ? "of you" : "of the pin";
+  return `within ${km(RADII[state.radiusIdx])} ${src}`;
+}
+
+function renderResults(data) {
+  const box = $("results");
+  box.replaceChildren();
+  const nStores = data.stores.filter((s) => s.matches).length;
+  $("summary").textContent = data.total
+    ? `${data.total} record${data.total > 1 ? "s" : ""} in ${nStores} store${nStores > 1 ? "s" : ""}`
+    : "No wantlist records here";
+  $("sub").textContent = `${where()} · ${data.stores.length} store${data.stores.length === 1 ? "" : "s"} searched`;
+  if (!data.stores.length) {
+    box.append(el("div", { class: "empty" }, "No record stores in this area yet.", el("br"), "Try a bigger distance, or zoom out and tap “Search this area”."));
+    return;
+  }
+  if (!data.total) {
+    box.append(el("div", { class: "empty" }, "None of your wantlist records are in stock here right now.", el("br"), "Try a bigger distance or other options."));
+  }
+  const groups = new Map();
+  for (const r of data.results) {
+    if (!groups.has(r.store.slug)) groups.set(r.store.slug, { store: r.store, recs: [] });
+    groups.get(r.store.slug).recs.push(r);
+  }
+  for (const { store, recs } of groups.values()) {
+    const full = data.stores.find((s) => s.slug === store.slug) || store;
+    const link = safeUrl(full.url);
+    box.append(el("div", { class: "store", "data-store": store.slug },
+      el("div", { class: "store-head", onclick: () => selectStore(store.slug) },
+        el("b", {}, store.name), el("small", {}, `${km(store.distance_km)} · ${recs.length}`)),
+      el("div", { class: "store-meta" }, store.address || "", " · ", ago(store.last_read),
+        link ? [" · ", el("a", { href: link, target: "_blank", rel: "noopener" }, "shop")] : null),
+      recs.map(renderRec)));
+  }
+  if (data.total > data.results.length) box.append(el("div", { class: "empty" }, `Showing the first ${data.results.length}.`));
+}
+
+function renderRec(r) {
+  const thumb = safeUrl(r.record.thumb);
+  const url = safeUrl(r.listing.url);
+  // Some shops put their own name in the artist field; show the title alone then.
+  const a = (r.listing.artist || "").trim(), t = r.listing.title || "";
+  const listing = !a || a === r.store.name || t.toLowerCase().includes(a.toLowerCase()) ? t : `${a} – ${t}`;
+  return el("div", { class: "rec" },
+    thumb ? el("img", { src: thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : el("div", { class: "noimg" }),
+    el("div", { class: "mid" },
+      el("div", { class: "t" }, `${r.record.artist} – ${r.record.title}`),
+      el("div", { class: "l", title: listing }, listing),
+      el("span", { class: `badge ${r.kind}` }, KIND_LABEL[r.kind] || r.kind),
+      r.listing.condition ? el("span", { class: "hint" }, " ", r.listing.condition) : null),
+    el("div", { class: "right" },
+      el("span", { class: "price" }, r.listing.price),
+      url ? el("a", { class: "view", href: url, target: "_blank", rel: "noopener" }, "View ↗") : null));
+}
+
+function renderMessage(msg, isErr = false) {
+  $("sub").textContent = "";
+  $("results").replaceChildren(el("div", { class: "empty" + (isErr ? " err" : "") }, msg));
+}
+function renderNeedUser() {
+  $("summary").textContent = "Vinyl Watch";
+  $("sub").textContent = "Records from your Discogs wantlist, in stores near you";
+  $("results").replaceChildren(el("div", { class: "empty" }, "Enter your Discogs username in ",
+    el("a", { href: "#", onclick: (e) => { e.preventDefault(); showTab("options"); $("user").focus(); } }, "Options"),
+    " to start."));
+}
+function renderNeedSync() {
+  $("summary").textContent = "Wantlist not loaded yet";
+  $("sub").textContent = "";
+  $("results").replaceChildren(el("div", { class: "empty" }, `Vinyl Watch doesn't have ${state.user}'s wantlist yet.`, el("br"),
+    el("button", { class: "btn", style: "margin-top:12px", onclick: syncWantlist }, "Load it from Discogs")));
+}
+
+// ------------------------------------------------------------- options
+$("user").value = state.user;
+$("radius").value = state.radiusIdx;
+$("radius").max = RADII.length - 1;
+$("radius").addEventListener("input", () => {
+  state.radiusIdx = Number($("radius").value);
+  LS.setItem("vw.radiusIdx", state.radiusIdx);
+  if (state.mode === "area") state.mode = "circle";
+  updateCircle();
+  debouncedSearch();
+});
+$("radius").addEventListener("change", () => {
+  if (state.point && state.mode === "circle") { hideSearchArea(); flying(); map.flyToBounds(circle.getBounds(), { padding: [30, 30], duration: 0.4 }); }
+});
+for (const box of document.querySelectorAll("input[name=kind], input[name=stype]")) {
+  const key = `vw.opt.${box.name}.${box.value}`;
+  if (LS.getItem(key) === "0") box.checked = false;
+  box.addEventListener("change", () => { LS.setItem(key, box.checked ? "1" : "0"); runSearch(); });
+}
+$("maxPrice").value = LS.getItem("vw.maxPrice") || "";
+$("maxPrice").addEventListener("input", () => { LS.setItem("vw.maxPrice", $("maxPrice").value); debouncedSearch(); });
+$("user").addEventListener("change", () => {
+  state.user = $("user").value.trim();
+  LS.setItem("vw.user", state.user);
+  runSearch();
+});
+
+let debounceTimer;
+function debouncedSearch() { clearTimeout(debounceTimer); debounceTimer = setTimeout(runSearch, 350); }
+
+async function syncWantlist() {
+  state.user = $("user").value.trim() || state.user;
+  if (!state.user) { showTab("options"); $("user").focus(); return; }
+  LS.setItem("vw.user", state.user);
+  $("user").value = state.user;
+  const btn = $("sync");
+  btn.disabled = true;
+  $("syncMsg").textContent = "Loading from Discogs… (a big wantlist takes a little while)";
+  $("syncMsg").classList.remove("err");
+  try {
+    const d = await api(`/api/v2/wantlist/${encodeURIComponent(state.user)}/sync`, { method: "POST" });
+    $("syncMsg").textContent = `${d.wantlist_size} records loaded.`;
+    showTab("results");
+    runSearch();
+  } catch (e) {
+    $("syncMsg").textContent = e.message;
+    $("syncMsg").classList.add("err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("sync").addEventListener("click", syncWantlist);
+
+// ------------------------------------------------------------- tabs & sheet
+function showTab(name) {
+  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+  $("results").classList.toggle("hidden", name !== "results");
+  $("options").classList.toggle("hidden", name !== "options");
+  if (sheetState === "peek") setSheet("half");
+}
+for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => showTab(b.dataset.tab));
+
+let sheetState = "peek";
+const sheet = $("sheet");
+function setSheet(s) {
+  sheetState = s;
+  sheet.classList.remove("half", "full");
+  if (s !== "peek") sheet.classList.add(s);
+  sheet.style.transform = "";
+}
+// Drag the handle area up/down; snaps to peek / half / full.
+(function sheetDrag() {
+  const grab = $("grab");
+  let startY = null, startT = 0, moved = false;
+  const current = () => new DOMMatrixReadOnly(getComputedStyle(sheet).transform).m42;
+  grab.addEventListener("pointerdown", (e) => {
+    if (window.matchMedia("(min-width: 900px)").matches) return;
+    startY = e.clientY; startT = current(); moved = false;
+    sheet.classList.add("dragging"); grab.setPointerCapture(e.pointerId);
+  });
+  grab.addEventListener("pointermove", (e) => {
+    if (startY == null) return;
+    const dy = e.clientY - startY;
+    if (Math.abs(dy) > 4) moved = true;
+    const h = sheet.offsetHeight;
+    const peekT = h - parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sheet-peek"));
+    sheet.style.transform = `translateY(${Math.min(peekT, Math.max(0, startT + dy))}px)`;
+  });
+  const end = () => {
+    if (startY == null) return;
+    sheet.classList.remove("dragging");
+    const h = sheet.offsetHeight, t = current();
+    startY = null;
+    if (!moved) { setSheet(sheetState === "peek" ? "half" : sheetState === "half" ? "full" : "peek"); return; }
+    const frac = t / h;   // 0 = full open
+    setSheet(frac < 0.25 ? "full" : frac < 0.7 ? "half" : "peek");
+  };
+  grab.addEventListener("pointerup", end);
+  grab.addEventListener("pointercancel", end);
+})();
+
+// ------------------------------------------------------------- address search
+$("placeForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("placeInput").value.trim();
+  const box = $("places");
+  if (q.length < 3) return;
+  box.replaceChildren(el("button", { disabled: true }, "Looking up…"));
+  box.classList.remove("hidden");
+  try {
+    const d = await api("/api/v2/geocode?q=" + encodeURIComponent(q));
+    if (!d.places.length) { box.replaceChildren(el("button", { disabled: true }, "No place found.")); return; }
+    box.replaceChildren(...d.places.map((p) => el("button", { onclick: () => {
+      box.classList.add("hidden");
+      $("placeInput").value = p.name.split(",").slice(0, 2).join(",");
+      setPoint(p.lat, p.lon, "picked");
+    } }, p.name)));
+  } catch (err) {
+    box.replaceChildren(el("button", { disabled: true }, err.message));
+  }
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".places") && !e.target.closest("#placeForm")) $("places").classList.add("hidden");
+});
+
+// ------------------------------------------------------------- my location
+function locate({ quiet = false } = {}) {
+  if (!navigator.geolocation) { if (!quiet) alert("This browser can't share your location."); return; }
+  $("locate").classList.add("on");
+  navigator.geolocation.getCurrentPosition(
+    (pos) => setPoint(pos.coords.latitude, pos.coords.longitude, "me"),
+    (err) => {
+      $("locate").classList.remove("on");
+      if (!quiet) alert(err.code === 1 ? "Location is blocked for this page. Allow it in the browser's site settings, or search an address instead."
+                                       : "Couldn't find your location. Search an address instead, or tap the map.");
+      if (!state.point) setPoint(45.5225, -73.58, "default");
+    },
+    { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+}
+$("locate").addEventListener("click", () => locate());
+
+// ------------------------------------------------------------- start
+(async function start() {
+  updateCircle();
+  try {
+    const [cfg, st] = await Promise.all([api("/api/v2/config"), api("/api/v2/stores")]);
+    state.stores = st.stores;
+    if (!state.user && cfg.default_user) { state.user = cfg.default_user; $("user").value = state.user; LS.setItem("vw.user", state.user); }
+  } catch (e) {
+    renderMessage("Can't reach the Vinyl Watch server: " + e.message, true);
+    return;
+  }
+  drawPins([]);
+  // Use the last place, then try the device's location.
+  const last = JSON.parse(LS.getItem("vw.point") || "null");
+  if (last && last.source === "picked") setPoint(last.lat, last.lon, "picked");
+  else { setPoint(45.5225, -73.58, "default", { fly: true }); locate({ quiet: true }); }
+})();
+</script>
+</body>
+</html>
