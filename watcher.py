@@ -33,7 +33,8 @@ import yaml
 ROOT = Path(__file__).parent
 STATE_FILE = ROOT / "state.json"
 CONFIG_FILE = ROOT / "stores.yaml"
-USER_AGENT = "VinylWatchMontreal/1.0 +https://github.com"
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else "dev"
+USER_AGENT = f"VinylWatchMontreal/{VERSION} (personal hobby project; reads each shop about once a day, slowly)"
 
 session = requests.Session()
 session.headers["User-Agent"] = USER_AGENT
@@ -71,8 +72,21 @@ NON_VINYL = re.compile(r"\b(cd|cds|compact disc|cassette|cass|k7|tape|dvd|blu ra
 VINYL = re.compile(r"\b(vinyl|vinyle|lp|lps|2lp|3lp|12|7|10|45 tours|33 tours|ep)\b")
 
 
+# Not a record at all, whatever else the listing says.
+MERCH = re.compile(r"\b(puzzle|jigsaw|casse tete|hoodie|sweatshirt|tote bag|mug|slipmat|figurine|calendar|calendrier)\b")
+# A format in brackets ("Cherry Tree EP (CD)", "[Cassette]") is the item's format,
+# even if the title contains LP/EP ("LP 3 (CD)").
+BRACKETED_NON_VINYL = re.compile(r"[(\[]\s*(cd|cds|2cd|2xcd|cassette|k7|dvd|blu-?ray)\s*[)\]]", re.I)
+
+
 def is_vinyl_text(text):
     t = norm(text)
+    if MERCH.search(t):
+        return False
+    if re.search(r"\b(vinyl|vinyle|vinyles)\b", t):
+        return True
+    if BRACKETED_NON_VINYL.search(text or ""):
+        return False
     if VINYL.search(t):
         return True
     if NON_VINYL.search(t):
@@ -99,6 +113,8 @@ OTHER_VERSION = {"instrumental", "instrumentals", "karaoke", "tribute", "acapell
 
 
 SEQUEL_WORDS = {"pt", "part", "vol", "volume", "ii", "iii", "iv", "again"}
+NUMBERED_ALBUM = {"lp", "ep", "vol", "volume", "pt", "part", "no", "number"}
+ROMAN = {"ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"}
 
 
 def _strip_phrase(text, phrase):
@@ -133,10 +149,15 @@ def text_match(want, haystack):
                 rest = _strip_phrase(rest, a)
         if not self_titled:
             rest = _strip_phrase(rest, title)
-        leftovers = [t for t in rest.split()
+        words = rest.split()
+        leftovers = [t for t in words
                      if t not in FILLER and not t.isdigit() and not FORMAT_COUNT.match(t)]
         if leftovers:
             return False
+        # "LP 3", "Vol 2", "EP 4": a numbered album, not the self-titled one.
+        for a, b in zip(words, words[1:]):
+            if a in NUMBERED_ALBUM and (b.isdigit() or b in ROMAN):
+                return False
     return True
 
 
@@ -223,9 +244,9 @@ def polite_get(url, params=None, headers=None, label=None, max_tries=5):
 # --------------------------------------------------------------------------
 
 def discogs_get(path, params=None):
-    token = os.environ["DISCOGS_TOKEN"]
-    r = polite_get("https://api.discogs.com" + path, params=params, label="Discogs",
-                   headers={"Authorization": f"Discogs token={token}"})
+    token = os.environ.get("DISCOGS_TOKEN")
+    headers = {"Authorization": f"Discogs token={token}"} if token else {}
+    r = polite_get("https://api.discogs.com" + path, params=params, label="Discogs", headers=headers)
     r.raise_for_status()
     # Discogs allows 60 requests/minute; ease off when close to the limit.
     try:
@@ -252,6 +273,7 @@ def load_wantlist(username):
                 "release_id": bi.get("id") or w.get("id"),
                 "master_id": bi.get("master_id"),
                 "artist": ", ".join(artists),
+                "artists": artists,
                 "title": bi.get("title", ""),
                 "title_n": norm(bi.get("title", "")),
                 "artists_n": artists_n,
@@ -269,41 +291,27 @@ def load_wantlist(username):
 DISCOGS_PAGE_CAP = 100   # Discogs won't page past 100 x 100 listings of someone else's shop
 
 
-def check_discogs_seller(store, wants, settings):
-    """Reads a seller's listings. Discogs only lets outsiders see 10,000 listings
-    per sort order, so big shops are read newest-first and then oldest-first."""
-    by_release = {}
-    for w in wants:
-        by_release.setdefault(w["release_id"], []).append(w)
-    matches, seen = [], set()
-    max_pages = min(int(settings.get("discogs_max_pages", 150)), DISCOGS_PAGE_CAP)
+def discogs_listing_item(item):
+    """One Discogs Marketplace listing -> catalogue item."""
+    rel = item.get("release", {})
+    price = item.get("price", {})
+    return {
+        "item_key": f"listing-{item.get('id')}",
+        "artist": rel.get("artist", ""), "title": rel.get("title", ""),
+        "match_text": f"{rel.get('artist', '')} {rel.get('title', '')}",
+        "media_text": rel.get("format", "") or rel.get("description", ""),
+        "url": item.get("uri"), "price_cents": price_to_cents(price.get("value")),
+        "currency": price.get("currency") or "CAD", "condition": item.get("condition", ""),
+        "release_id": rel.get("id"), "listing_title": rel.get("description", ""),
+    }
 
-    def handle(item):
-        if item.get("id") in seen:
-            return
-        seen.add(item.get("id"))
-        rel = item.get("release", {})
-        price = item.get("price", {})
-        base = {
-            "store": store["name"],
-            "item_id": f"listing-{item.get('id')}",
-            "url": item.get("uri"),
-            "price": f"{price.get('value', '?')} {price.get('currency', '')}".strip(),
-            "condition": item.get("condition", ""),
-            "listing_title": rel.get("description", ""),
-        }
-        exact = by_release.get(rel.get("id"))
-        if exact:
-            for w in exact:
-                matches.append({**base, "want": w, "kind": "Exact pressing"})
-        elif settings.get("match_other_pressings", True):
-            hay = f"{rel.get('artist', '')} {rel.get('title', '')}"
-            fmt = rel.get("format", "") or rel.get("description", "")
-            for w in wants:
-                if w["vinyl"] and not is_vinyl_text(fmt):
-                    continue
-                if text_match(w, hay):
-                    matches.append({**base, "want": w, "kind": "Other pressing"})
+
+def read_discogs_seller(store, settings):
+    """Read every 'For Sale' listing of a Discogs seller. Returns (items, complete).
+    Discogs only lets outsiders see 10,000 listings per sort order, so big shops
+    are read in several orders; complete is False if some stayed out of reach."""
+    items, seen = [], set()
+    max_pages = min(int(settings.get("discogs_max_pages", 150)), DISCOGS_PAGE_CAP)
 
     def read(order_by, pages_wanted):
         """Returns the inventory size reported by Discogs."""
@@ -323,8 +331,10 @@ def check_discogs_seller(store, wants, settings):
                 raise
             pag = data.get("pagination", {})
             total = pag.get("items", total)
-            for item in data.get("listings", []):
-                handle(item)
+            for listing in data.get("listings", []):
+                if listing.get("id") not in seen:
+                    seen.add(listing.get("id"))
+                    items.append(discogs_listing_item(listing))
             if page >= pag.get("pages", 1):
                 break
             page += 1
@@ -345,6 +355,76 @@ def check_discogs_seller(store, wants, settings):
         if len(seen) < total * 0.9:
             log(f"  Note: {total - len(seen):,} listings of this shop could not be reached through Discogs.")
     log(f"  Read {len(seen):,} listings.")
+    return items, len(seen) >= total * 0.99
+
+
+def check_discogs_seller(store, wants, settings):
+    items, _ = read_discogs_seller(store, settings)
+    return match_catalogue(store, items, wants, settings)
+
+
+# --------------------------------------------------------------------------
+# Matching a catalogue against a wantlist (shared by watcher.py and matcher.py)
+# --------------------------------------------------------------------------
+
+KIND_LABELS = {"exact": "Exact pressing", "other_pressing": "Other pressing",
+               "title": "Title match (check pressing)"}
+
+
+def price_to_cents(value):
+    try:
+        return round(float(value) * 100)
+    except (TypeError, ValueError):
+        return None
+
+
+def format_price(item):
+    if item.get("price_cents") is None:
+        return "?"
+    amount = f"{item['price_cents'] / 100:.2f}"
+    cur = item.get("currency") or "CAD"
+    return f"{amount} $" if cur == "CAD" else f"{amount} {cur}"
+
+
+def match_item(item, wants, by_release=None, other_pressings=True):
+    """Which wants this catalogue item matches. Returns [(want, kind)], kind being
+    'exact' (same Discogs release), 'other_pressing' (Discogs listing of the same
+    album, by text) or 'title' (store website listing, by text)."""
+    rid = item.get("release_id")
+    if rid is not None:                      # a Discogs Marketplace listing
+        exact = (by_release or {}).get(rid)
+        if exact:
+            return [(w, "exact") for w in exact]
+        if not other_pressings:
+            return []
+        kind = "other_pressing"
+    else:
+        kind = "title"
+    media = item.get("media_text") or ""
+    out = []
+    for w in wants:
+        if w["vinyl"] and not is_vinyl_text(media):
+            continue
+        if text_match(w, item["match_text"]):
+            out.append((w, kind))
+    return out
+
+
+def match_catalogue(store, items, wants, settings):
+    """Old per-user path: match a freshly read catalogue, in watcher.run's format."""
+    by_release = {}
+    for w in wants:
+        by_release.setdefault(w["release_id"], []).append(w)
+    other = settings.get("match_other_pressings", True)
+    matches = []
+    for it in items:
+        for w, kind in match_item(it, wants, by_release, other):
+            listing = it.get("listing_title") or \
+                (f"{it['artist']} - {it['title']}" if it.get("artist") else it["title"])
+            matches.append({"store": store["name"], "item_id": it["item_key"], "url": it["url"],
+                            "price": format_price(it), "condition": it.get("condition") or "",
+                            "listing_title": listing.strip(" -"), "want": w,
+                            "kind": KIND_LABELS[kind]})
     return matches
 
 
@@ -378,52 +458,60 @@ def check_shopify(store, wants, settings):
         return check_shopify_sitemap(store, wants, settings)
 
 
-def check_shopify_feed(store, wants, settings):
+def shopify_feed_item(base_url, p):
+    """One product from a Shopify products.json feed -> catalogue item, or None if sold out."""
+    available = [v for v in p.get("variants", []) if v.get("available")]
+    if not available:
+        return None
+    tags = p.get("tags", [])
+    tags = " ".join(tags) if isinstance(tags, list) else str(tags)
+    title, vendor = p.get("title", ""), p.get("vendor", "")
+    return {
+        "item_key": f"product-{p['id']}", "artist": vendor or None, "title": title,
+        "match_text": f"{title} {vendor}",
+        "media_text": f"{title} {p.get('product_type', '')} {tags} "
+                      + " ".join(v.get("title", "") for v in available),
+        "url": f"{base_url.rstrip('/')}/products/{p.get('handle')}",
+        "price_cents": price_to_cents(available[0].get("price")), "currency": "CAD",
+        "condition": "", "release_id": None,
+    }
+
+
+def read_shopify_feed(store, settings):
+    """Read every in-stock product of the store's collections (or whole shop).
+    Returns (items, complete)."""
     if BROWSER_MODE:
         try:
             polite_get(store["url"].rstrip("/") + "/", max_tries=1)
         except Exception:
             pass
-    matches = []
-    collections = store.get("collections") or [None]
-    seen = set()
-    for coll in collections:
-        for p in shopify_products(store["url"], coll, settings.get("shopify_max_pages", 60)):
+    items, seen, complete = [], set(), True
+    max_pages = int(settings.get("shopify_max_pages", 60))
+    for coll in store.get("collections") or [None]:
+        n = 0
+        for p in shopify_products(store["url"], coll, max_pages):
+            n += 1
             if p["id"] in seen:
                 continue
             seen.add(p["id"])
-            available = [v for v in p.get("variants", []) if v.get("available")]
-            if not available:
-                continue
-            tags = p.get("tags", [])
-            tags = " ".join(tags) if isinstance(tags, list) else str(tags)
-            hay = f"{p.get('title', '')} {p.get('vendor', '')}"
-            media_text = f"{p.get('title', '')} {p.get('product_type', '')} {tags} " + \
-                         " ".join(v.get("title", "") for v in available)
-            for w in wants:
-                if w["vinyl"] and not is_vinyl_text(media_text):
-                    continue
-                if text_match(w, hay):
-                    matches.append({
-                        "store": store["name"],
-                        "item_id": f"product-{p['id']}",
-                        "url": f"{store['url'].rstrip('/')}/products/{p.get('handle')}",
-                        "price": f"{available[0].get('price', '?')} $",
-                        "condition": "",
-                        "listing_title": f"{p.get('vendor', '')} - {p.get('title', '')}".strip(" -"),
-                        "want": w,
-                        "kind": "Title match (check pressing)",
-                    })
-    return matches
+            it = shopify_feed_item(store["url"], p)
+            if it:
+                items.append(it)
+        if n >= max_pages * 250:
+            complete = False   # stopped at the page limit; there may be more
+    return items, complete
+
+
+def check_shopify_feed(store, wants, settings):
+    items, _ = read_shopify_feed(store, settings)
+    return match_catalogue(store, items, wants, settings)
 
 
 SITEMAP_CACHE = {}   # store name -> {handle: [wantlist release ids already ruled out]}
 
 
-def check_shopify_sitemap(store, wants, settings):
-    """Fallback: read the product sitemap (usually watched less closely), find
-    products whose title matches a wantlist record, then confirm only those."""
-    base = store["url"].rstrip("/")
+def shopify_sitemap_products(base):
+    """{handle: title text} for every product in a Shopify store's sitemap."""
     root = polite_get(base + "/sitemap.xml", max_tries=2)
     root.raise_for_status()
     children = [u for u in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", root.text)
@@ -441,6 +529,30 @@ def check_shopify_sitemap(store, wants, settings):
             handle = loc.group(1).rstrip("/").rsplit("/products/", 1)[1]
             titles = [htmllib.unescape(t) for t in re.findall(r"<image:title>(.*?)</image:title>", block, flags=re.S)]
             products[handle] = " ".join(titles) or handle.replace("-", " ")
+    return products
+
+
+def shopify_js_item(base, handle, p):
+    """A product's /products/<handle>.js answer -> (catalogue item, in stock?)."""
+    title, vendor = p.get("title", ""), p.get("vendor", "")
+    try:
+        cents = int(p["price"])
+    except (KeyError, TypeError, ValueError):
+        cents = None
+    return {
+        "item_key": f"product-{p.get('id', handle)}", "artist": vendor or None, "title": title,
+        "match_text": f"{title} {vendor}",
+        "media_text": f"{title} {p.get('type', '')} {' '.join(p.get('tags', []))}",
+        "url": f"{base}/products/{handle}", "price_cents": cents, "currency": "CAD",
+        "condition": "", "release_id": None,
+    }, bool(p.get("available"))
+
+
+def check_shopify_sitemap(store, wants, settings):
+    """Fallback: read the product sitemap (usually watched less closely), find
+    products whose title matches a wantlist record, then confirm only those."""
+    base = store["url"].rstrip("/")
+    products = shopify_sitemap_products(base)
     log(f"  Sitemap lists {len(products):,} products.")
 
     # Candidates: a wanted title appears in the product title (artist is often
@@ -590,48 +702,50 @@ def check_shopify_search(store, wants, settings):
 WOO_API = "/wp-json/wc/store/v1/products"
 
 
-def check_woocommerce(store, wants, settings):
-    """Read a WooCommerce shop through its public Store API."""
+def read_woocommerce(store, settings):
+    """Read a WooCommerce shop's in-stock products through its public Store API.
+    Returns (items, complete)."""
     base = store["url"].rstrip("/")
-    matches = []
-    for page in range(1, settings.get("shopify_max_pages", 60) + 1):
+    items, complete = [], False
+    max_pages = int(settings.get("shopify_max_pages", 60))
+    for page in range(1, max_pages + 1):
         r = polite_get(base + WOO_API, params={"per_page": 100, "page": page}, max_tries=3)
         if r.status_code == 400:  # past the last page
+            complete = True
             break
         r.raise_for_status()
         products = r.json()
         if not products:
+            complete = True
             break
         for p in products:
             if not p.get("is_in_stock", True):
                 continue
-            name = htmllib.unescape(re.sub(r"<[^>]+>", " ", p.get("name", "")))
+            name = htmllib.unescape(re.sub(r"<[^>]+>", " ", p.get("name", ""))).strip()
             cats = " ".join(c.get("name", "") for c in p.get("categories", []))
             tags = " ".join(t.get("name", "") for t in p.get("tags", []))
-            media_text = f"{name} {cats} {tags}"
             prices = p.get("prices", {})
             try:
                 minor = int(prices.get("currency_minor_unit", 2))
-                price = f"{int(prices.get('price', 0)) / 10 ** minor:.2f} $"
+                cents = round(int(prices.get("price", 0)) * 100 / 10 ** minor)
             except (TypeError, ValueError):
-                price = "?"
-            for w in wants:
-                if w["vinyl"] and not is_vinyl_text(media_text):
-                    continue
-                if text_match(w, f"{name} {tags}"):
-                    matches.append({
-                        "store": store["name"],
-                        "item_id": f"product-{p.get('id')}",
-                        "url": p.get("permalink", base),
-                        "price": price,
-                        "condition": "",
-                        "listing_title": name.strip(),
-                        "want": w,
-                        "kind": "Title match (check pressing)",
-                    })
+                cents = None
+            items.append({
+                "item_key": f"product-{p.get('id')}", "artist": None, "title": name,
+                "match_text": f"{name} {tags}", "media_text": f"{name} {cats} {tags}",
+                "url": p.get("permalink", base), "price_cents": cents,
+                "currency": prices.get("currency_code") or "CAD", "condition": "",
+                "release_id": None,
+            })
         if len(products) < 100:
+            complete = True
             break
-    return matches
+    return items, complete
+
+
+def check_woocommerce(store, wants, settings):
+    items, _ = read_woocommerce(store, settings)
+    return match_catalogue(store, items, wants, settings)
 
 
 def detect_platform(base):

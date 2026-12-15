@@ -125,6 +125,81 @@ def test_match_disappears_then_counts_as_new_on_restock():
     assert db.save_matches(con, "me", [(1, iid, "title")]) == [(1, iid)]
 
 
+
+def test_partial_crawl_only_marks_what_it_knows():
+    con = fresh()
+    sid = db.upsert_store(con, "s", name="S", type="shopify", url="https://s.example")
+    db.save_catalogue(con, sid, [item("a", "A"), item("b", "B"), item("c", "C")],
+                      seen_at="2026-01-01T00:00:00+00:00")
+    db.save_catalogue(con, sid, [item("a", "A")], complete=False, out_of_stock_keys=["b"],
+                      seen_at="2026-01-02T00:00:00+00:00")
+    assert {r["item_key"] for r in db.in_stock_items(con)} == {"a", "c"}   # c unread, not sold
+    # ...but nobody has seen c for over a week: taken as sold.
+    db.save_catalogue(con, sid, [item("a", "A")], complete=False, seen_at="2026-01-09T00:00:00+00:00")
+    assert {r["item_key"] for r in db.in_stock_items(con)} == {"a"}
+
+
+def test_seed_from_yaml(tmp_path):
+    y = tmp_path / "stores.yaml"
+    y.write_text("""stores:
+  - name: Le Vacarme
+    type: shopify
+    url: https://levacarme.com
+    collections: [en-rayon]
+    address: 6250 Rue Saint-Hubert
+    lat: 45.53
+    lon: -73.60
+  - name: Beatnick
+    slug: beat
+    type: discogs
+    seller: BeatnickMontreal
+    crawl_every_hours: 12
+  - name: Closed Shop
+    type: shopify
+    url: https://off.example
+    enabled: false
+settings:
+  crawl_every_hours: 48
+""", encoding="utf-8")
+    con = fresh()
+    settings, slugs = db.seed_stores(con, y)
+    assert slugs == ["le-vacarme", "beat", "closed-shop"] and settings["crawl_every_hours"] == 48
+    v = db.get_store(con, "le-vacarme")
+    assert v["collections"] == ["en-rayon"] and v["lat"] == 45.53 and v["crawl_every_hours"] == 48
+    assert db.get_store(con, "beat")["crawl_every_hours"] == 12
+    assert [s["slug"] for s in db.get_stores(con)] == ["beat", "le-vacarme"]
+    # A store removed from the file is disabled, not deleted.
+    y.write_text(y.read_text(encoding="utf-8").replace("  - name: Beatnick", "  - name: Beatnick2"),
+                 encoding="utf-8")
+    db.seed_stores(con, y)
+    assert db.get_store(con, "beat")["name"] == "Beatnick2"   # same slug: updated
+    y.write_text("stores:\n  - name: Le Vacarme\n    type: shopify\n    url: https://levacarme.com\n",
+                 encoding="utf-8")
+    db.seed_stores(con, y)
+    assert db.get_store(con, "beat")["enabled"] == 0
+
+
+def test_real_stores_yaml_seeds_with_map_positions():
+    con = fresh()
+    _, slugs = db.seed_stores(con)
+    stores = db.get_stores(con)
+    assert len(stores) == len(slugs) >= 12
+    for s in stores:
+        assert s["address"] and 45.3 < s["lat"] < 45.7 and -74.0 < s["lon"] < -73.3, s["slug"]
+
+
+def test_upgrade_from_schema_v1(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(db.SCHEMA.replace("    complete        INTEGER,          -- 1 if the whole catalogue was read\n", ""))
+    old.execute("PRAGMA user_version = 1")
+    old.commit()
+    old.close()
+    con = db.connect(path)
+    assert "complete" in {r[1] for r in con.execute("PRAGMA table_info(crawls)")}
+    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+
 if __name__ == "__main__":
     import tempfile, pathlib, inspect
     for name, fn in list(globals().items()):

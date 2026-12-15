@@ -26,11 +26,16 @@ from the stores. Adding users must not add requests to stores.
 
 | Path | What it is |
 |---|---|
-| `watcher.py` | Current per-user checker. Holds the matching (`norm`, `text_match`, `is_vinyl_text`), polite HTTP (`polite_get`), and the store adapters: Discogs seller inventory, Shopify (products.json feed → sitemap → search-suggest fallbacks), WooCommerce Store API, auto-detect. |
+| `watcher.py` | Shared core + the old per-user checker. Matching (`norm`, `text_match`, `is_vinyl_text`, `match_item`), polite HTTP (`polite_get`), and store readers that return whole catalogues as plain items: `read_discogs_seller`, `read_shopify_feed`, `read_woocommerce`, `shopify_sitemap_products`. The old `check_*` functions wrap these; `check_shopify_search` (one request per want) is old-app only. |
+| `crawler.py` | Central crawler: crawls each due store into the database (`crawl`, `crawl_store`). Shopify feed refused → sitemap fallback that checks only products matching someone's wantlist, capped per crawl. No search-box fallback (it scales with users). |
+| `matcher.py` | Matches wantlists against in-stock items, database only (word index + `watcher.match_item`). `sync_wantlist` copies a wantlist from Discogs. |
+| `search.py` | Area search: centre + radius and/or bbox; sorted by distance, match kind, price. |
+| `api.py` | Flask blueprint at `/api/v2` (search, stores, wantlist sync), registered in `app.py`. |
+| `vinyl.py` | Command line: seed, crawl, sync, match, search, status. |
 | `app.py` + `web/index.html` | Current local Flask UI on http://localhost:5050. |
-| `db.py` | SQLite database: schema and read/write helpers. |
-| `stores.yaml` | Store list. Becomes the **seed file** for the store registry in the database (keep editing it by hand). |
-| `tests/` | `test_matching.py` (regression cases for false matches; must keep passing) and tests for the newer parts. |
+| `db.py` | SQLite database: schema (with upgrades via `PRAGMA user_version`), store seeding, crawl schedule (`is_due`), catalogue saving (full vs partial crawls), wantlist, matches. |
+| `stores.yaml` | Store list with slug, address, lat/lon: the hand-edited **seed file** for the store registry (re-seeded on every `vinyl.py` command). Crawl settings at the bottom. |
+| `tests/` | `test_matching.py` (regression cases for false matches; must keep passing), `test_db.py`, `test_crawler.py` (fake websites in `fakes.py`, no network), `test_matcher.py`, `test_search.py` (incl. API). |
 | `phase0/` | One-off probe of which store endpoints answer from a cloud IP. |
 | `.github/workflows/vinyl-watch.yml` | Old twice-daily cloud run of `watcher.py`. |
 | `VERSION` | App version. Bump it when behaviour changes. |
@@ -74,8 +79,19 @@ pip install pytest                        # for tests
 python -m pytest tests                    # or: python tests/test_matching.py
 python app.py                             # local UI on :5050
 python watcher.py                         # one full check (needs the env vars)
-python db.py                              # create/upgrade the database (data/vinyl.db)
+python vinyl.py seed                      # stores.yaml -> database (data/vinyl.db)
+python vinyl.py sync                      # copy $DISCOGS_USERNAME's wantlist, then match
+python vinyl.py crawl                     # crawl the stores that are due, then re-match
+python vinyl.py crawl --store le-vacarme --force   # one store, ignoring the schedule
+python vinyl.py search --near 45.52,-73.58 --radius 3
+python vinyl.py status                    # last crawl and stock per store
 ```
+
+**Crawl semantics.** A failed crawl saves nothing (the previous catalogue
+stays). A complete crawl marks unseen items sold; a partial one (Discogs shop
+beyond reach, sitemap fallback) only marks what it checked, plus items unseen
+for 7 days. Crawls are logged in `crawls`; `is_due` allows one per
+`crawl_every_hours` (failed stores retried after `retry_failed_hours`).
 
 The database path defaults to `data/vinyl.db`; override with `VINYL_DB`.
 Python 3.10+ (developed on 3.14); SQLite comes with Python.

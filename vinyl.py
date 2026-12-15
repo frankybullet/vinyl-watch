@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""
+Vinyl Watch: central crawler, matching and search, from the command line.
+
+  python vinyl.py seed                     copy stores.yaml into the database
+  python vinyl.py crawl [--store SLUG] [--force]
+                                           read the stores that are due (all of
+                                           them on the first run), then re-match
+  python vinyl.py sync [USER]              copy a Discogs wantlist into the database
+                                           (default: $DISCOGS_USERNAME), then match
+  python vinyl.py match [USER]             re-match from the database only
+  python vinyl.py search [USER] [--near LAT,LON] [--radius KM] [--kinds exact,title]
+  python vinyl.py status                   stores, last crawl, items in stock
+
+The database is data/vinyl.db (or $VINYL_DB).
+"""
+
+import argparse
+import os
+import sys
+
+import db
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Vinyl Watch: crawler, matching and search.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("seed")
+    c = sub.add_parser("crawl")
+    c.add_argument("--store", help="only this store (its slug)")
+    c.add_argument("--force", action="store_true", help="ignore the schedule")
+    for name in ("sync", "match"):
+        sub.add_parser(name).add_argument("user", nargs="?")
+    s = sub.add_parser("search")
+    s.add_argument("user", nargs="?")
+    s.add_argument("--near", help="LAT,LON (default: the Plateau, 45.5225,-73.5800)")
+    s.add_argument("--radius", type=float, help="km")
+    s.add_argument("--kinds", help="exact,other_pressing,title")
+    sub.add_parser("status")
+    args = ap.parse_args(argv)
+
+    con = db.connect()
+    settings, _ = db.seed_stores(con)    # keep the registry in step with stores.yaml
+    user = getattr(args, "user", None) or os.environ.get("DISCOGS_USERNAME")
+
+    if args.cmd == "seed":
+        print(f"{len(db.get_stores(con))} enabled stores in the database.")
+    elif args.cmd == "crawl":
+        import crawler, matcher
+        res = crawler.crawl(con, settings, only=args.store, force=args.force)
+        if res:
+            for u, new in matcher.match_all(con, settings).items():
+                print(f"{u}: {len(new)} new match(es).")
+        bad = [k for k, v in res.items() if v != "ok"]
+        if bad:
+            print(f"Not read this time: {', '.join(bad)}")
+    elif args.cmd in ("sync", "match", "search") and not user:
+        sys.exit("Give a Discogs username, or set DISCOGS_USERNAME.")
+    elif args.cmd == "sync":
+        import matcher
+        n = matcher.sync_wantlist(con, user)
+        new = matcher.match_user(con, user, settings)
+        print(f"{n} records in {user}'s wantlist; {len(new)} new match(es).")
+    elif args.cmd == "match":
+        import matcher
+        print(f"{len(matcher.match_user(con, user, settings))} new match(es).")
+    elif args.cmd == "search":
+        import search
+        lat, lon = (float(x) for x in (args.near or "45.5225,-73.5800").split(","))
+        kinds = set(args.kinds.split(",")) if args.kinds else None
+        out = search.search(con, user, lat, lon, args.radius, kinds=kinds)
+        for r in out["results"]:
+            st, li, rec = r["store"], r["listing"], r["record"]
+            print(f"{st['distance_km']:5.1f} km  {st['name'][:22]:22}  {r['kind']:14}  "
+                  f"{li['price']:>10}  {rec['artist']} - {rec['title']}")
+        print(f"{out['total']} result(s) in {len(out['stores'])} store(s).")
+    elif args.cmd == "status":
+        for st in db.get_stores(con, enabled_only=False):
+            last = db.last_crawl(con, st["id"])
+            n = con.execute("SELECT COUNT(*) FROM catalogue_items WHERE store_id = ? AND in_stock = 1",
+                            (st["id"],)).fetchone()[0]
+            when = f"{last['status']} {last['started_at']}" if last else "never crawled"
+            off = "" if st["enabled"] else "  (disabled)"
+            print(f"{st['slug']:22} {st['type']:11} {n:7,} in stock   last: {when}{off}")
+
+
+if __name__ == "__main__":
+    main()

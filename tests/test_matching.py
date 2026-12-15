@@ -2,7 +2,7 @@
 Run:  python -m pytest tests   (or:  python tests/test_matching.py)"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from watcher import norm, text_match
+from watcher import norm, text_match, is_vinyl_text
 
 
 def want(artist, title, various=False):
@@ -23,6 +23,22 @@ CASES = [
     ("Madvillain", "Madvillainy", "Madvillain - Madvillainy 2xLP", True, "confirmed at La Rama"),
     ("Beyoncé", "Lemonade", "Beyonce - Lemonade", True, "accents"),
     ("Tribe", "Jazz", "Various - A Tribute To Tribe Jazz", False, "tribute"),
+    ("Ratatat", "Ratatat", "Ratatat - LP 3 Ratatat", False, "numbered album of a self-titled artist (Le Noise)"),
+    ("Ratatat", "Ratatat", "Ratatat - Ratatat (2 LP) Ratatat", True, "self-titled with a format count"),
+    ("Weezer", "Weezer", "Weezer - Weezer Vol. 2", False, "numbered album"),
+]
+
+# (listing format/media text, is it vinyl?, why). Applied to wants that are vinyl.
+VINYL_CASES = [
+    ("Ratatat - LP 3 (CD) CD Electronica", False, "'LP 3' is a title; (CD) is the format (Le Noise)"),
+    ("National - Cherry Tree EP (CD) CD Rock", False, "EP in the title, CD in brackets (Le Noise)"),
+    ("Puzzle - David Bowie - Let's Dance Accessories", False, "a jigsaw puzzle (Le Noise)"),
+    ("LP, Album, Ltd, Num + CD, Album", True, "Discogs LP + CD bundle"),
+    ("Gorillaz - Plastic Beach (Vinyle Couleur) (Vinyle Neuf)", True, "plain vinyl"),
+    ("Kind Of Blue (CD + Vinyl)", True, "says vinyl"),
+    ("Aphex Twin: Drukqs [4xLP] Albums", True, "format count"),
+    ("Some Album (Cassette)", False, "cassette"),
+    ("Some Album", True, "unknown -> don't exclude"),
 ]
 
 
@@ -35,6 +51,14 @@ def test_cases():
     assert not bad, "\n".join(bad)
 
 
+
+def test_vinyl_cases():
+    bad = [f"{text!r}: expected {exp} ({why})" for text, exp, why in VINYL_CASES
+           if is_vinyl_text(text) != exp]
+    assert not bad, "\n".join(bad)
+
+
 if __name__ == "__main__":
     test_cases()
+    test_vinyl_cases()
     print(f"all {len(CASES)} matching cases pass")

@@ -30,6 +30,9 @@ PORT = int(os.environ.get("VINYL_WATCH_PORT", "5050"))
 
 app = Flask(__name__)
 
+import api   # new search API, read from the database: /api/v2/...
+app.register_blueprint(api.bp, url_prefix="/api/v2")
+
 import logging
 logging.getLogger("werkzeug").setLevel(logging.WARNING)  # hide the page's refresh requests
 

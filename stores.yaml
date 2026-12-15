@@ -7,65 +7,139 @@
 #                   and says in the run log which one worked (or that neither did)
 #
 # To stop watching a store, delete it or set `enabled: false`.
+#
+# This file is the seed for the store registry in the database:
+#   python vinyl.py seed
+# slug     -> stable id used in the database (don't change it once set)
+# address, lat, lon -> where the store's pin goes on the map
+# crawl_every_hours -> (optional) override the default below for one store
 
 stores:
   - name: Le Vacarme
+    slug: le-vacarme
+    address: 6250 Rue Saint-Hubert, Montréal, QC H2S 2M2
+    lat: 45.53495
+    lon: -73.60076
     type: shopify
     url: https://levacarme.com
     collections: [en-rayon]
 
   - name: Aux 33 Tours
+    slug: aux-33-tours
+    address: 1373 Avenue du Mont-Royal Est, Montréal, QC H2J 1Y8
+    lat: 45.53071
+    lon: -73.57696
     type: shopify
     url: https://aux33tours.com
     collections: [vinyle-neuf, usage]
 
   - name: Just4Games (J4G)
+    slug: j4g
+    address: 1390 Avenue du Mont-Royal Est, Montréal, QC
+    lat: 45.53059
+    lon: -73.57646
     type: shopify
     url: https://just4games.com
     collections: [alternative]
 
   - name: Freeson Rock
+    slug: freeson-rock
+    address: 1477 Avenue du Mont-Royal Est, Montréal, QC H2J 1Z1
+    lat: 45.53129
+    lon: -73.5763
     type: shopify
     url: https://freesonrock.com
     collections: [vinyles-neufs, vinyle-usage]
 
   - name: Victor Victor Victor
+    slug: victor-victor-victor
+    address: 6658 Avenue Papineau, Montréal, QC H2G 2X2
+    lat: 45.54428
+    lon: -73.59948
     type: shopify
     url: https://victorvictorvictor.com
     collections: [vinyles]
 
   - name: Beatnick
+    slug: beatnick
+    address: 3770 Rue Saint-Denis, Montréal, QC H2W 2M1
+    lat: 45.51898
+    lon: -73.57214
     type: discogs
     seller: BeatnickMontreal
 
   - name: Sonorama
+    slug: sonorama
+    address: 260 Rue Bernard Ouest, Montréal, QC H2V 1T4
+    lat: 45.52404
+    lon: -73.6055
     type: discogs
     seller: SonoramaDisques
 
   - name: La Fin du Vinyle / Death of Vinyl
+    slug: la-fin-du-vinyle
+    address: 6442 Boulevard Saint-Laurent, Montréal, QC H2S 3C4
+    lat: 45.53019
+    lon: -73.60881
     type: discogs
     seller: deathofvinyl
 
   - name: Atom Heart
-    type: auto
+    slug: atom-heart
+    address: 364 Rue Sherbrooke Est, Montréal, QC
+    lat: 45.51666
+    lon: -73.56737
+    type: woocommerce
     url: https://www.atomheart.ca
 
   - name: Phonopolis
+    slug: phonopolis
+    address: 207 Avenue Bernard Ouest, Montréal, QC H2T 2K5
+    lat: 45.52484
+    lon: -73.60469
     type: shopify
     url: https://online.phonopolis.ca
 
   - name: La Rama
+    slug: la-rama
+    address: 77 Avenue Bernard Ouest, Montréal, QC H2T 2J9
+    lat: 45.52668
+    lon: -73.60303
     type: discogs
     seller: LaRamaRecords   # its website blocks automated reading; same stock is on Discogs
 
   - name: Le Backstore
+    slug: le-backstore
+    address: 169 Avenue des Pins Est, Montréal, QC H2W 1N9
+    lat: 45.51666
+    lon: -73.574
     type: shopify
     url: https://lebackstore.com
+
+  - name: Le Noise
+    slug: le-noise
+    type: shopify
+    url: https://lenoise.ca
+    address: 874 Saint-Laurent Ouest, Longueuil, QC J4K 5E9
+    lat: 45.52754
+    lon: -73.51332
+    notes: One online stock shared with its Saint-Jean-sur-Richelieu shop (228A Richelieu).
 
 # Not monitorable automatically (no online stock, social media only):
 #   L'Oblique, 180g, Cheap Thrills
 
 settings:
+  # Central crawler (vinyl.py crawl): how often each store is read, and how
+  # soon to try again after a failed read. One crawl per store per slot.
+  crawl_every_hours: 24
+  retry_failed_hours: 6
+  # Shopify stores whose product feed is refused: at most this many products
+  # are checked one by one per crawl (the ones whose titles match a wantlist).
+  sitemap_confirm_cap: 100
+  # Max pages read per Shopify collection (250 products) or WooCommerce shop
+  # (100 products) by the central crawler. Big shops like Aux 33 Tours need
+  # more than the 60 pages the old checker reads.
+  crawl_max_pages: 250
   # Also flag listings of the same album in a different pressing
   # (Discogs stores only; Shopify stores are always matched by text).
   match_other_pressings: true
