@@ -1,0 +1,50 @@
+name: Vinyl Watch
+
+on:
+  schedule:
+    # Twice a day: 8:00 and 16:00 Montreal time in winter (13:00 and 21:00 UTC).
+    # GitHub may start scheduled runs a few minutes late.
+    - cron: "0 13,21 * * *"
+  workflow_dispatch: {}   # adds a "Run workflow" button for manual runs
+
+permissions:
+  contents: write         # needed to save state.json back to the repo
+
+concurrency:
+  group: vinyl-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: Check stores
+        env:
+          DISCOGS_USERNAME: ${{ secrets.DISCOGS_USERNAME }}
+          DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          BROWSER_MODE: ${{ vars.BROWSER_MODE }}
+        run: python watcher.py
+
+      - name: Save what has already been alerted
+        if: always()
+        run: |
+          if [ -f state.json ] && [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "vinyl-watch-bot"
+            git config user.email "vinyl-watch-bot@users.noreply.github.com"
+            git add state.json
+            git commit -m "Update alert state"
+            git push
+          fi

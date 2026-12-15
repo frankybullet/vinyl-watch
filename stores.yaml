@@ -1,0 +1,83 @@
+# Montreal record stores to watch.
+#
+# type: discogs  -> store sells on the Discogs Marketplace (exact pressing match by release ID)
+# type: shopify  -> store's own web shop on Shopify (matched by artist + title text)
+# type: woocommerce -> store's own web shop on WooCommerce (matched by artist + title text)
+# type: auto     -> platform unknown; the script tries Shopify, then WooCommerce,
+#                   and says in the run log which one worked (or that neither did)
+#
+# To stop watching a store, delete it or set `enabled: false`.
+
+stores:
+  - name: Le Vacarme
+    type: shopify
+    url: https://levacarme.com
+    collections: [en-rayon]
+
+  - name: Aux 33 Tours
+    type: shopify
+    url: https://aux33tours.com
+    collections: [vinyle-neuf, usage]
+
+  - name: Just4Games (J4G)
+    type: shopify
+    url: https://just4games.com
+    collections: [alternative]
+
+  - name: Freeson Rock
+    type: shopify
+    url: https://freesonrock.com
+    collections: [vinyles-neufs, vinyle-usage]
+
+  - name: Victor Victor Victor
+    type: shopify
+    url: https://victorvictorvictor.com
+    collections: [vinyles]
+
+  - name: Beatnick
+    type: discogs
+    seller: BeatnickMontreal
+
+  - name: Sonorama
+    type: discogs
+    seller: SonoramaDisques
+
+  - name: La Fin du Vinyle / Death of Vinyl
+    type: discogs
+    seller: deathofvinyl
+
+  - name: Atom Heart
+    type: auto
+    url: https://www.atomheart.ca
+
+  - name: Phonopolis
+    type: shopify
+    url: https://online.phonopolis.ca
+
+  - name: La Rama
+    type: discogs
+    seller: LaRamaRecords   # its website blocks automated reading; same stock is on Discogs
+
+  - name: Le Backstore
+    type: shopify
+    url: https://lebackstore.com
+
+# Not monitorable automatically (no online stock, social media only):
+#   L'Oblique, 180g, Cheap Thrills
+
+settings:
+  # Also flag listings of the same album in a different pressing
+  # (Discogs stores only; Shopify stores are always matched by text).
+  match_other_pressings: true
+  # Max pages of 100 listings read per Discogs seller and sort order.
+  # Discogs allows at most 100 (10,000 listings); big shops are read
+  # newest-first and then oldest-first, covering up to 20,000 listings.
+  discogs_max_pages: 100
+  # Max pages of 250 products read per Shopify collection.
+  shopify_max_pages: 60
+  # Store websites limit how often they can be read. A store read successfully
+  # less than this many minutes ago is not re-read; its last results are reused.
+  min_minutes_between_store_reads: 30
+  # When a store says "too many requests", wait this long (after checking the
+  # other stores) before trying it one more time.
+  busy_store_cooldown_seconds: 180
