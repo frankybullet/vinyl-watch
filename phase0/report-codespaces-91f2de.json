@@ -1,0 +1,167 @@
+{
+ "host": "codespaces-91f2de",
+ "ip": "172.210.53.227",
+ "when": "2026-12-15 01:32",
+ "stores": [
+  {
+   "store": "Le Vacarme",
+   "type": "shopify",
+   "sitemap": [
+    200,
+    4336
+   ],
+   "products_feed": [
+    200,
+    2911
+   ],
+   "search": [
+    422,
+    106
+   ]
+  },
+  {
+   "store": "Aux 33 Tours",
+   "type": "shopify",
+   "sitemap": [
+    200,
+    9764
+   ],
+   "products_feed": [
+    200,
+    2328
+   ],
+   "search": [
+    200,
+    1420
+   ]
+  },
+  {
+   "store": "Just4Games (J4G)",
+   "type": "shopify",
+   "sitemap": [
+    200,
+    3785
+   ],
+   "products_feed": [
+    200,
+    1803
+   ],
+   "search": [
+    200,
+    1524
+   ]
+  },
+  {
+   "store": "Freeson Rock",
+   "type": "shopify",
+   "sitemap": [
+    200,
+    7729
+   ],
+   "products_feed": [
+    200,
+    1328
+   ],
+   "search": [
+    200,
+    1176
+   ]
+  },
+  {
+   "store": "Victor Victor Victor",
+   "type": "shopify",
+   "sitemap": [
+    200,
+    2234
+   ],
+   "products_feed": [
+    200,
+    1521
+   ],
+   "search": [
+    200,
+    1464
+   ]
+  },
+  {
+   "store": "Beatnick",
+   "type": "discogs",
+   "inventory_api": [
+    401,
+    60
+   ]
+  },
+  {
+   "store": "Sonorama",
+   "type": "discogs",
+   "inventory_api": [
+    401,
+    60
+   ]
+  },
+  {
+   "store": "La Fin du Vinyle / Death of Vinyl",
+   "type": "discogs",
+   "inventory_api": [
+    401,
+    60
+   ]
+  },
+  {
+   "store": "Atom Heart",
+   "type": "auto",
+   "sitemap": [
+    200,
+    1371
+   ],
+   "products_feed": [
+    404,
+    41780
+   ],
+   "search": [
+    200,
+    42543
+   ]
+  },
+  {
+   "store": "Phonopolis",
+   "type": "shopify",
+   "sitemap": [
+    200,
+    2479
+   ],
+   "products_feed": [
+    200,
+    2770
+   ],
+   "search": [
+    200,
+    1525
+   ]
+  },
+  {
+   "store": "La Rama",
+   "type": "discogs",
+   "inventory_api": [
+    401,
+    60
+   ]
+  },
+  {
+   "store": "Le Backstore",
+   "type": "shopify",
+   "sitemap": [
+    200,
+    1607
+   ],
+   "products_feed": [
+    200,
+    1510
+   ],
+   "search": [
+    200,
+    1545
+   ]
+  }
+ ]
+}

@@ -1,12 +1,4 @@
-"""Phase 0 test: can a cloud server read the stores?
-
-Run this ONCE on the free cloud host (and once on your own computer for comparison):
-    pip install requests pyyaml
-    python phase0/cloud_check.py
-It sends only a few polite requests per store (5 seconds apart), prints a table and
-writes phase0/report-<hostname>.json. Send me that file or the printed table.
-"""
-import json, os, socket, sys, time
+import json, os, socket, time
 import requests, yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -14,9 +6,9 @@ UA = "VinylWatchMontreal/1.8 (personal project; phase 0 test)"
 PAUSE = 5
 
 
-def probe(url, params=None, headers=None):
+def probe(url, params=None):
     try:
-        r = requests.get(url, params=params, timeout=(10, 30), headers={"User-Agent": UA, **(headers or {})})
+        r = requests.get(url, params=params, timeout=(10, 30), headers={"User-Agent": UA})
         return r.status_code, len(r.content)
     except Exception as e:
         return type(e).__name__, 0
