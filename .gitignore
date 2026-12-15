@@ -1,0 +1,9 @@
+settings.json
+.venv/
+__pycache__/
+.pytest_cache/
+# local database (crawled data, rebuilt by the crawler)
+data/
+*.db
+*.db-wal
+*.db-shm
