@@ -39,7 +39,7 @@ from the stores. Adding users must not add requests to stores.
 | `app.py` + `web/index.html` | Old local Flask UI on http://localhost:5050 (reads stores directly). |
 | `web/map.html` | Map page at http://localhost:5050/map (Leaflet + OSM tiles, no build step). Reads only `/api/v2`. Bottom sheet on phones, side panel ≥900px. Store text is inserted with textContent only (never innerHTML) and links must be http(s). |
 | `db.py` | SQLite database: schema (with upgrades via `PRAGMA user_version`), store seeding, crawl schedule (`is_due`), catalogue saving (full vs partial crawls), wantlist, matches. |
-| `stores.yaml` | Store list with slug, address, lat/lon: the hand-edited **seed file** for the store registry (re-seeded on every `vinyl.py` command). Crawl settings at the bottom. |
+| `stores.yaml` | Store list with slug, address, lat/lon: the hand-edited **seed file** for the store registry (re-seeded on every `vinyl.py` command). Stores with `type: none` have no readable online stock: never crawled, never searched, shown as grey "visit in person" pins only. Crawl settings at the bottom. |
 | `tests/` | `test_matching.py` (regression cases for false matches; must keep passing), `test_db.py`, `test_crawler.py` (fake websites in `fakes.py`, no network), `test_matcher.py`, `test_search.py` (incl. API). |
 | `phase0/` | One-off probe of which store endpoints answer from a cloud IP. |
 | `.github/workflows/crawl.yml` | **Daily crawl** (09:00 UTC): restores the database from the `database` release, runs `vinyl.py daily site`, saves the database back, deploys `site/` to Cloudflare Pages (project `vinyl-watch`). |

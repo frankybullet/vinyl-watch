@@ -27,15 +27,17 @@ def in_bbox(lat, lon, bbox):
     return south <= lat <= north and west <= lon <= east
 
 
-def stores_in_area(con, lat=None, lon=None, radius_km=None, bbox=None, store_types=None):
-    """Enabled stores with a map position inside the area, each with distance_km
+def stores_in_area(con, lat=None, lon=None, radius_km=None, bbox=None, store_types=None, map_list=False):
+    """Enabled stores with online stock (not type 'none') and a map position inside the area, each with distance_km
     (from the centre: the given point, else the rectangle's middle; None if no
-    area given) and when it was last read successfully."""
+    area given) and when it was last read successfully.
+    map_list=True: the list of map pins instead, with the pin-only stores
+    (type 'none') and each store's notes."""
     if bbox is not None and (lat is None or lon is None):
         lat, lon = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
     out = []
     for s in db.get_stores(con):
-        if s["lat"] is None or s["lon"] is None:
+        if s["lat"] is None or s["lon"] is None or (s["type"] == "none" and not map_list):
             continue
         if store_types and s["type"] not in store_types:
             continue
@@ -51,6 +53,8 @@ def stores_in_area(con, lat=None, lon=None, radius_km=None, bbox=None, store_typ
                                         if s["seller"] else None),
                     "distance_km": None if dist is None else round(dist, 2),
                     "last_read": good["finished_at"] if good else None})
+        if map_list:
+            out[-1]["notes"] = s["notes"]
     return out
 
 

@@ -131,7 +131,7 @@ def crawl(con, settings, only=None, force=False):
     """Crawl every enabled store that is due (or just `only`, a slug).
     force=True ignores the schedule, for testing a store by hand.
     Returns {slug: status} for the stores crawled."""
-    stores = db.get_stores(con)
+    stores = [s for s in db.get_stores(con) if s["type"] != "none"]   # "none": map pin only
     if only:
         stores = [s for s in stores if s["slug"] == only]
         if not stores:

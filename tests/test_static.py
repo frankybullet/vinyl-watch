@@ -32,7 +32,7 @@ def test_export_site(tmp_path):
     assert {"store", "kind", "record", "listing"} <= set(me["matches"][0])
     assert json.loads((out / "data/users/nobody-matched.json").read_text())["matches"] == []
     stores = json.loads((out / "data/stores.json").read_text())
-    assert {s["slug"] for s in stores} == {"near", "mid", "far", "across"} and all("id" not in s for s in stores)
+    assert {s["slug"] for s in stores} == {"near", "mid", "far", "across", "pinonly"} and all("id" not in s for s in stores)
 
 
 def test_export_leaves_out_sold_items_and_disabled_stores(tmp_path):

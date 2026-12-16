@@ -34,7 +34,7 @@
 
     const area = [];
     for (const s of stores) {
-      if (s.lat == null || s.lon == null) continue;
+      if (s.lat == null || s.lon == null || s.type === "none") continue;   // pin only, no stock
       if (types && !types.has(s.type)) continue;
       if (bbox && !(bbox[0] <= s.lat && s.lat <= bbox[2] && bbox[1] <= s.lon && s.lon <= bbox[3])) continue;
       const d = lat != null && lon != null ? distanceKm(lat, lon, s.lat, s.lon) : null;

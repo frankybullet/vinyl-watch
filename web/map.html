@@ -58,6 +58,9 @@
   .pin.has { background: var(--accent); color: var(--accent-ink); }
   .pin.out { opacity: .45; }
   .pin.sel { outline: 3px solid var(--ink); }
+  .pin.offline { min-width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 12px;
+                 background: #e9e5df; color: #6d655c; border: 2px dashed #8a8177; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+  .pop-note { color: var(--muted); font-size: 13px; margin-top: 4px; }
   .me-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--me); border: 3px solid #fff;
             box-shadow: 0 0 0 6px rgba(47,111,222,.25); transform: translate(-50%, -50%); }
   .picked { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; background: var(--ink); border: 3px solid #fff;
@@ -186,6 +189,7 @@
         <legend>Stores</legend>
         <label class="check"><input type="checkbox" name="stype" value="discogs" checked> Shops selling on Discogs</label>
         <label class="check"><input type="checkbox" name="stype" value="web" checked> Shops with their own website</label>
+        <label class="check"><input type="checkbox" id="showOffline" checked> Shops without online stock <span class="hint">(grey pins: visit in person)</span></label>
       </fieldset>
       <fieldset>
         <legend>Maximum price</legend>
@@ -300,9 +304,27 @@ map.on("click", (e) => {
 });
 
 // ------------------------------------------------------------- store pins
+// Stores without online stock (type "none") get a grey pin of their own: no
+// counts, never in the results, just their address ("visit in person").
+const isOffline = (s) => s.type === "none";
 function drawPins(areaStores) {
   const inArea = new Map((areaStores || []).map((s) => [s.slug, s]));
+  const showOffline = $("showOffline").checked;
   for (const s of state.stores) {
+    if (isOffline(s)) {
+      let m = state.storeMarkers[s.slug];
+      const icon = L.divIcon({ className: "", html: `<div class="pin offline${state.selected === s.slug ? " sel" : ""}">♪</div>`, iconSize: [0, 0] });
+      if (!m) {
+        m = L.marker([s.lat, s.lon], { icon, title: `${s.name} (no online stock)`, zIndexOffset: -100 });
+        m.on("click", () => selectStore(s.slug, { fromMap: true }));
+        state.storeMarkers[s.slug] = m;
+      } else {
+        m.setIcon(icon);
+      }
+      if (showOffline && !map.hasLayer(m)) m.addTo(map);
+      if (!showOffline && map.hasLayer(m)) m.remove();
+      continue;
+    }
     const a = inArea.get(s.slug);
     const n = a ? a.matches : 0;
     const cls = ["pin", n ? "has" : "", a ? "" : "out", state.selected === s.slug ? "sel" : ""].join(" ");
@@ -324,6 +346,16 @@ function selectStore(slug, { fromMap = false } = {}) {
   drawPins(state.lastResult?.stores);
   const s = state.stores.find((x) => x.slug === slug);
   if (!fromMap && s) { flying(); map.flyTo([s.lat, s.lon], Math.max(map.getZoom(), 15), { duration: 0.5 }); }
+  if (s && isOffline(s)) {
+    const link = safeUrl(s.url);
+    L.popup({ closeButton: false }).setLatLng([s.lat, s.lon])
+      .setContent(el("div", {}, el("b", {}, s.name), el("br"), s.address || "",
+        el("div", { class: "pop-note" }, "No online stock to check: visit in person."),
+        s.notes ? el("div", { class: "pop-note" }, s.notes) : null,
+        link ? el("div", { class: "pop-note" }, el("a", { href: link, target: "_blank", rel: "noopener" },
+          /facebook|instagram/.test(link) ? "Their page ↗" : "Website ↗")) : null)).openOn(map);
+    return;
+  }
   showTab("results");
   const group = document.querySelector(`[data-store="${CSS.escape(slug)}"]`);
   if (group) {
@@ -507,6 +539,11 @@ for (const box of document.querySelectorAll("input[name=kind], input[name=stype]
   if (LS.getItem(key) === "0") box.checked = false;
   box.addEventListener("change", () => { LS.setItem(key, box.checked ? "1" : "0"); runSearch(); });
 }
+$("showOffline").checked = LS.getItem("vw.showOffline") !== "0";
+$("showOffline").addEventListener("change", () => {
+  LS.setItem("vw.showOffline", $("showOffline").checked ? "1" : "0");
+  drawPins(state.lastResult?.stores);
+});
 $("maxPrice").value = LS.getItem("vw.maxPrice") || "";
 $("maxPrice").addEventListener("input", () => { LS.setItem("vw.maxPrice", $("maxPrice").value); debouncedSearch(); });
 $("user").addEventListener("change", async () => {

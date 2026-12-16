@@ -15,6 +15,7 @@ STORES = {
     "mid":    ("Mid",    "discogs", 45.5300, -73.5770),   # ~0.9 km
     "far":    ("Far",    "shopify", 45.5248, -73.6047),   # ~1.9 km
     "across": ("Across", "shopify", 45.5275, -73.5133),   # ~5.2 km (Longueuil)
+    "pinonly": ("Pin Only", "none", 45.5226, -73.5801),   # no online stock: map pin only
 }
 
 
@@ -189,3 +190,23 @@ def test_api_geocode_is_cached(client, monkeypatch):
 def test_map_page_served(client):
     r = client.get("/map")
     assert r.status_code == 200 and b"Search this area" in r.data
+
+
+def test_pin_only_stores_are_on_the_map_but_never_searched():
+    con, ids = build()
+    # even if something were saved for it, a pin-only store is never part of a search
+    db.save_catalogue(con, ids["pinonly"], [{"item_key": "z", "title": "Gorillaz - Plastic Beach",
+                                             "match_text": "Gorillaz - Plastic Beach", "media_text": "LP"}])
+    matcher.match_user(con, "me")
+    out = search.search(con, "me", *PLATEAU, radius_km=50)
+    assert "pinonly" not in [s["slug"] for s in out["stores"]]
+    assert "pinonly" not in [r["store"]["slug"] for r in out["results"]]
+    assert "pinonly" not in [s["slug"] for s in search.stores_in_area(con)]
+    pins = {s["slug"]: s for s in search.stores_in_area(con, map_list=True)}
+    assert pins["pinonly"]["type"] == "none" and "notes" in pins["pinonly"]
+    assert set(pins) == set(STORES)
+
+
+def test_api_store_list_has_pin_only_stores(client):
+    slugs = [s["slug"] for s in client.get("/api/v2/stores").get_json()["stores"]]
+    assert "pinonly" in slugs

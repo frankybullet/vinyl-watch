@@ -106,7 +106,8 @@ def main(argv=None):
             last = db.last_crawl(con, st["id"])
             n = con.execute("SELECT COUNT(*) FROM catalogue_items WHERE store_id = ? AND in_stock = 1",
                             (st["id"],)).fetchone()[0]
-            when = f"{last['status']} {last['started_at']}" if last else "never crawled"
+            when = (f"{last['status']} {last['started_at']}" if last else
+                    "map pin only (no online stock)" if st["type"] == "none" else "never crawled")
             off = "" if st["enabled"] else "  (disabled)"
             print(f"{st['slug']:22} {st['type']:11} {n:7,} in stock   last: {when}{off}")
 

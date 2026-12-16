@@ -109,7 +109,7 @@ def api_search():
 def api_stores():
     con = get_con()
     try:
-        return jsonify(ok=True, stores=searchmod.stores_in_area(con))
+        return jsonify(ok=True, stores=searchmod.stores_in_area(con, map_list=True))
     finally:
         con.close()
 

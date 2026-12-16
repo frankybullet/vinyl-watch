@@ -224,3 +224,15 @@ def test_page_limit_makes_crawl_partial(con, web):
 def test_honest_user_agent():
     assert watcher.USER_AGENT.startswith("VinylWatchMontreal/")
     assert "Mozilla" not in watcher.USER_AGENT
+
+
+def test_pin_only_stores_are_never_crawled(monkeypatch):
+    con = db.connect(":memory:")
+    db.upsert_store(con, "pin", name="Pin", type="none", url="https://pin.example", lat=45.5, lon=-73.6)
+    def boom(*a, **k):
+        raise AssertionError("a pin-only store was read")
+    monkeypatch.setattr(crawler, "read_store", boom)
+    assert crawler.crawl(con, {}) == {}
+    assert crawler.crawl(con, {}, force=True) == {}
+    with pytest.raises(RuntimeError):
+        crawler.crawl(con, {}, only="pin")

@@ -5,6 +5,8 @@
 # type: woocommerce -> store's own web shop on WooCommerce (matched by artist + title text)
 # type: auto     -> platform unknown; the script tries Shopify, then WooCommerce,
 #                   and says in the run log which one worked (or that neither did)
+# type: none     -> no readable online stock: never crawled, only a pin on the map
+#                   ("visit in person"); url may be its website or social page
 #
 # To stop watching a store, delete it or set `enabled: false`.
 #
@@ -125,8 +127,66 @@ stores:
     lon: -73.51332
     notes: One online stock shared with its Saint-Jean-sur-Richelieu shop (228A Richelieu).
 
-# Not monitorable automatically (no online stock, social media only):
-#   L'Oblique, 180g, Cheap Thrills
+  # ---- Stores without readable online stock: map pins only, never crawled ----
+
+  - name: L'Oblique
+    slug: l-oblique
+    type: none
+    address: 4333 Rue Rivard, Montréal, QC H2J 2M7
+    lat: 45.52349
+    lon: -73.5799
+    url: https://www.facebook.com/Boutiqueloblique/
+    notes: Independent music since 1987 (punk, new wave, folk, garage).
+
+  - name: Cheap Thrills
+    slug: cheap-thrills
+    type: none
+    address: 2044 Rue Metcalfe, Montréal, QC H3A 1X8
+    lat: 45.5019
+    lon: -73.57506
+    url: http://cheapthrills.ca/
+    notes: Used records and books, downtown.
+
+  - name: 180g
+    slug: 180g
+    type: none
+    address: 5866 Avenue De Lorimier, Montréal, QC H2G 2N9
+    lat: 45.54244
+    lon: -73.58843
+    url: https://www.facebook.com/le180g/
+    notes: Café and record shop.
+
+  - name: Musique-Disque Sonik
+    slug: sonik
+    type: none
+    address: 4050 Rue Berri, Montréal, QC H2L 4H3
+    lat: 45.52174
+    lon: -73.57511
+
+  - name: L'Échange
+    slug: l-echange
+    type: none
+    address: 713 Avenue du Mont-Royal Est, Montréal, QC
+    lat: 45.52554
+    lon: -73.58188
+    url: https://librairielechange.com/
+    notes: Used books, CDs and records.
+
+  - name: Encore Books & Records
+    slug: encore
+    type: none
+    address: 5670 Rue Sherbrooke Ouest, Montréal, QC
+    lat: 45.47077
+    lon: -73.61503
+    url: https://www.encorebooks.ca/
+
+  - name: Le Nouveau Soundcentral
+    slug: soundcentral
+    type: none
+    address: 4486 Avenue Coloniale, Montréal, QC
+    lat: 45.5208
+    lon: -73.58537
+    url: https://www.soundcentralstore.com/
 
 settings:
   # Central crawler (vinyl.py crawl): how often each store is read, and how

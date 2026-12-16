@@ -86,7 +86,7 @@ def export_site(con, outdir, users):
         "/data/*\n  Cache-Control: public, max-age=300\n"
         "/sw.js\n  Cache-Control: no-cache\n", encoding="utf-8")
 
-    stores = search.stores_in_area(con)
+    stores = search.stores_in_area(con, map_list=True)
     for s in stores:
         del s["id"]
     _write_json(out / "data" / "stores.json", stores)
