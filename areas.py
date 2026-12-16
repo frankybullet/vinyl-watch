@@ -64,7 +64,7 @@ def now_utc():
 
 def overpass_query(lat, lon, radius_km):
     a = f"(around:{int(radius_km * 1000)},{lat:.5f},{lon:.5f})"
-    return (f'[out:json][timeout:90];\n(\n'
+    return (f'[out:json][timeout:170];\n(\n'
             f'  nwr["shop"~"^(music|records|vinyl)$"]{a};\n'
             f'  nwr["shop"="second_hand"]["second_hand"~"records|vinyl|music"]{a};\n'
             f'  nwr["shop"~"^(second_hand|books|hifi|collector|antiques|gift|variety_store)$"]'
@@ -118,7 +118,21 @@ def find_shops(lat, lon, radius_km, max_shops=MAX_SHOPS):
                 r = watcher.session.post(url, data={"data": q}, timeout=(10, 180))
                 if r.status_code not in (429, 502, 503, 504):
                     r.raise_for_status()
-                    return shops_from_overpass(r.json(), lat, lon, max_shops)
+                    data = r.json()
+                    # A query that ran out of time still answers 200, with a
+                    # "runtime error" remark and an empty or partial list.
+                    remark = str(data.get("remark") or "")
+                    if "error" in remark.lower() or "timed out" in remark.lower():
+                        log(f"  {host} couldn't finish the search ({remark[:80]}).")
+                        continue
+                    shops = shops_from_overpass(data, lat, lon, max_shops)
+                    if not shops:   # "none at all" is rare in a city: double-check before saying so
+                        log(f"  {host} found no shops; checking with Nominatim too.")
+                        try:
+                            shops = shops_from_nominatim(lat, lon, radius_km, max_shops)
+                        except Exception:
+                            pass
+                    return shops
                 log(f"  {host} is busy ({r.status_code}).")
             except (requests.Timeout, requests.ConnectionError) as e:
                 log(f"  {host} didn't answer ({type(e).__name__}).")

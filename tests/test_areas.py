@@ -406,3 +406,21 @@ def test_all_map_servers_busy_keeps_the_request_for_later(monkeypatch):
     areas.process_requests(con, {}, cf, now=T0)
     areas.process_requests(con, {}, cf, now=T0)
     assert cf.kv["area:x"]["status"] == "failed"          # gives up after 3 runs
+
+
+def test_overpass_timeout_remark_is_not_an_empty_area(monkeypatch):
+    """Overpass answers 200 with a 'runtime error' remark when a query runs out of time."""
+    timed_out = {"elements": [], "remark": 'runtime error: Query timed out in "query" at line 3 after 171 seconds.'}
+    monkeypatch.setattr(watcher.session, "post", lambda url, data=None, timeout=None: Resp(200, timed_out))
+    monkeypatch.setattr(watcher.session, "get", lambda url, params=None, timeout=None: Resp(200, NOMINATIM))
+    monkeypatch.setattr(areas, "sleep", lambda s: None)
+    monkeypatch.setattr(areas, "log", lambda m: None)
+    assert [s["name"] for s in areas.find_shops(41.9088, -87.6776, 2)] == ["Shuga Records"]   # from Nominatim
+
+
+def test_zero_shops_is_double_checked_with_nominatim(monkeypatch):
+    monkeypatch.setattr(watcher.session, "post", lambda url, data=None, timeout=None: Resp(200, {"elements": []}))
+    monkeypatch.setattr(watcher.session, "get", lambda url, params=None, timeout=None: Resp(200, NOMINATIM))
+    monkeypatch.setattr(areas, "sleep", lambda s: None)
+    monkeypatch.setattr(areas, "log", lambda m: None)
+    assert [s["name"] for s in areas.find_shops(41.9088, -87.6776, 2)] == ["Shuga Records"]
