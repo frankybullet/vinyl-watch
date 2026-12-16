@@ -199,15 +199,14 @@ iPhone's Settings → Notifications → Vinyl Watch.
 
 **Find record stores in a new place (e.g. when travelling)**
 
-One-time setup:
-1. Make up an access code (any phrase) and add it as the GitHub secret
-   `AREA_ACCESS_CODE`.
-2. Create a fine-grained GitHub token that may only run this repository's
-   workflows (Repository access: only vinyl-watch; Permissions → Actions: Read
-   and write) and add it as the GitHub secret `AREA_GITHUB_TOKEN`.
-3. Run the workflow once (Actions → Daily crawl → Run workflow).
+One-time setup: create a fine-grained GitHub token that may only run this
+repository's workflows (Repository access: only vinyl-watch; Permissions →
+Actions: Read and write), add it as the GitHub secret `AREA_GITHUB_TOKEN`, then
+run the workflow once.
 
-Then, in the app: move the map to the place, **Options → Find record stores in
-this map area**, type the code. About 15–30 minutes later the new stores are on
-the map (and you get a notification if they're on). An area is watched for 30
-days after the last request.
+Then, in the app: move the map to the place and tap **Find record stores in this
+area** (at the bottom of the results, or in Options). A banner at the top of the
+results shows the progress; about 15–30 minutes later the new stores are on the
+map, with a notification if notifications are on. Only usernames on this Vinyl
+Watch can ask, 10 searches a day in all; an area is watched for 30 days after
+the last request.

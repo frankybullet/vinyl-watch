@@ -277,15 +277,17 @@ const mod = await import(process.argv[2]);
 const kv = new Map();
 const dispatched = [];
 globalThis.fetch = async (url, opts) => { dispatched.push([url, JSON.parse(opts.body), opts.headers.Authorization]); return new Response(null, { status: 204 }); };
-const env = { AREA_CODE: "open sesame", GITHUB_TOKEN: "tok", GITHUB_REPO: "me/vinyl-watch",
+const env = { GITHUB_TOKEN: "tok", GITHUB_REPO: "me/vinyl-watch",
+              ASSETS: { fetch: async () => new Response(JSON.stringify({ users: ["Me"] })) },
               SUBS: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => kv.set(k, v) } };
 const post = async (b) => { const r = await mod.onRequestPost({ request: new Request("https://x.dev/api/areas",
   { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }), env });
   return [r.status, await r.json()]; };
-const good = { code: "open sesame", lat: 48.86, lon: 2.37, radius_km: 3, user: "me" };
+const good = { lat: 48.86, lon: 2.37, radius_km: 3, user: "me" };
 const out = {};
-out.wrongCode = (await post({ ...good, code: "nope" }))[0];
-out.tooBig = (await post({ ...good, radius_km: 80 }))[0];
+out.stranger = (await post({ ...good, user: "stranger" }))[0];
+out.noUser = (await post({ ...good, user: undefined }))[0];
+out.badRadius = (await post({ ...good, radius_km: -1 }))[0];
 out.badPlace = (await post({ ...good, lat: "x" }))[0];
 out.badUser = (await post({ ...good, user: "<me>" }))[0];
 const [st, body] = await post({ ...good, label: "Paris <b>11</b>" });
@@ -293,14 +295,16 @@ out.ok = [st, body.started, /^[a-f0-9]{16}$/.test(body.id)];
 const rec = JSON.parse(kv.get("area:" + body.id));
 out.rec = [rec.status, rec.user, rec.radius_km, rec.label];
 out.dispatch = dispatched.map(([u, b, a]) => [u, b.ref, a]);
-for (let i = 0; i < 6; i++) await post(good);
+const [, big] = await post({ ...good, radius_km: 80 });          // a wide view: capped, not refused
+out.capped = JSON.parse(kv.get("area:" + big.id)).radius_km;
+for (let i = 0; i < 8; i++) await post(good);
 out.limit = (await post(good))[0];
 const get = async (q) => { const r = await mod.onRequestGet({ request: new Request("https://x.dev/api/areas?" + q), env });
   return [r.status, await r.json()]; };
 const [gs, g] = await get("id=" + body.id);
 out.get = [gs, g.status, "lat" in g];
 out.getBad = (await get("id=../../x"))[0];
-out.notSetUp = (await mod.onRequestPost({ request: new Request("https://x.dev/api/areas", { method: "POST", body: "{}" }), env: { SUBS: env.SUBS } })).status;
+out.notSetUp = (await mod.onRequestPost({ request: new Request("https://x.dev/api/areas", { method: "POST", body: "{}" }), env: {} })).status;
 console.log(JSON.stringify(out));
 """
 
@@ -312,11 +316,32 @@ def test_areas_function(tmp_path):
     t = tmp_path / "t.mjs"
     t.write_text(AREAS_TEST)
     out = json.loads(subprocess.run([NODE, str(t), mod.as_uri()], capture_output=True, text=True, check=True).stdout)
-    assert out["wrongCode"] == 403 and out["tooBig"] == 400 and out["badPlace"] == 400 and out["badUser"] == 400
+    assert out["stranger"] == 403 and out["noUser"] == 400 and out["badRadius"] == 400
+    assert out["badPlace"] == 400 and out["badUser"] == 400 and out["capped"] == 25
     assert out["ok"] == [200, True, True]
     assert out["rec"] == ["queued", "me", 3, "Paris b11/b"]
-    assert out["dispatch"] == [["https://api.github.com/repos/me/vinyl-watch/actions/workflows/crawl.yml/dispatches",
-                                "main", "Bearer tok"]]
+    assert out["dispatch"][0] == ["https://api.github.com/repos/me/vinyl-watch/actions/workflows/crawl.yml/dispatches",
+                                  "main", "Bearer tok"]
     assert out["limit"] == 429
     assert out["get"] == [200, "queued", False]          # status only, not the place
     assert out["getBad"] == 400 and out["notSetUp"] == 503
+
+
+def test_us_sellers_use_discogs_full_country_name(monkeypatch):
+    """Discogs listings say ships_from 'United States' (not 'US')."""
+    monkeypatch.setattr(watcher, "discogs_get", fake_discogs(
+        {"recordstorechicago": {"username": "RecordStoreChicago", "location": "Chicago, IL", "num_for_sale": 300}},
+        {"recordstorechicago": "United States"}))
+    assert areas.guess_discogs_seller("Record Store Chicago", "Chicago", "United States")["seller"] == "RecordStoreChicago"
+
+
+def test_instrument_shops_are_left_out():
+    data = {"elements": [
+        {"type": "node", "lat": 41.9, "lon": -87.67, "tags": {"shop": "music", "name": "Ave N Guitars"}},
+        {"type": "node", "lat": 48.88, "lon": 2.33, "tags": {"shop": "music", "name": "La Flûte de Pan - Partitions"}},
+        {"type": "node", "lat": 48.86, "lon": 2.37, "tags": {"shop": "music", "name": "Étoile Music School"}},
+        {"type": "node", "lat": 41.91, "lon": -87.68, "tags": {"shop": "music", "name": "Shuga Records"}},
+        {"type": "node", "lat": 41.92, "lon": -87.69, "tags": {"shop": "music", "name": "Guitar Vinyl Records"}},
+    ]}
+    assert [s["name"] for s in areas.shops_from_overpass(data, 41.9, -87.67)][:2] == ["Shuga Records", "Guitar Vinyl Records"]
+    assert len(areas.shops_from_overpass(data, 41.9, -87.67)) == 2

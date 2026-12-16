@@ -41,6 +41,10 @@ DISCOGS_LINK = re.compile(r"discogs\.com/(?:[a-z]{2}/)?(?:seller|user)/([A-Za-z0
 CURRENCY = {"CA": "CAD", "US": "USD", "GB": "GBP", "CH": "CHF", "JP": "JPY", "AU": "AUD"}
 EURO = {"FR", "BE", "DE", "NL", "LU", "IT", "ES", "PT", "IE", "AT", "FI", "GR", "SK", "SI", "EE",
         "LV", "LT", "MT", "CY", "HR"}
+# OpenStreetMap's shop=music also covers instrument shops, sheet music and lessons.
+NOT_RECORDS = re.compile(r"guitar|guitare|piano|drum|violin|violon|lutherie|luthier|instrument|partition|sheet music|"
+                         r"music school|école de musique|ecole de musique|academy|académie|conservatoire|karaoke|"
+                         r"\bsax|\bbrass|accordion|accordéon|\bbatterie|\bdj gear", re.I)
 IGNORED_WORDS = {"le", "la", "les", "the", "de", "du", "des", "records", "record", "disques", "disquaire",
                  "vinyl", "vinyle", "vinyles", "shop", "store", "music", "musique", "and", "et"}
 
@@ -72,7 +76,7 @@ def shops_from_overpass(data, lat, lon, max_shops=MAX_SHOPS):
         plat, plon = el.get("lat"), el.get("lon")
         if plat is None and el.get("center"):
             plat, plon = el["center"].get("lat"), el["center"].get("lon")
-        if not name or plat is None or plon is None:
+        if not name or plat is None or plon is None or (NOT_RECORDS.search(name) and not re.search(RECORD_WORDS, name, re.I)):
             continue
         street = " ".join(x for x in (t.get("addr:housenumber"), t.get("addr:street")) if x)
         city = t.get("addr:city") or ""
@@ -169,7 +173,6 @@ def probe(url):
 
 
 NOMINATIM_REVERSE = "https://nominatim.openstreetmap.org/reverse"
-DISCOGS_COUNTRY = {"United States": "US", "United Kingdom": "UK"}
 
 
 def area_country(lat, lon):
@@ -180,7 +183,7 @@ def area_country(lat, lon):
         name = r.json().get("address", {}).get("country") if r.ok else None
     except Exception:
         return None
-    return DISCOGS_COUNTRY.get(name, name)
+    return name    # Discogs' ships_from uses the same English names ("United States", "Canada")
 
 
 def seller_guesses(name, city):

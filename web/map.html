@@ -67,6 +67,16 @@
   .elsewhere ul { margin: 8px 0 0; padding-left: 18px; }
   .elsewhere li { margin: 3px 0; }
   .areaReq { font-size: 13px; margin-top: 8px; }
+  #areaBanner { margin-top: 8px; padding: 9px 12px; border-radius: 12px; background: #fff4e5; color: #5b3a00;
+                font-size: 13px; display: flex; gap: 8px; align-items: flex-start; }
+  #areaBanner.done { background: #e8f5e9; color: #1b4d23; }
+  #areaBanner.failed { background: #fdecea; color: #7a1c14; }
+  #areaBanner .spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent;
+                      border-radius: 50%; animation: spin 1s linear infinite; flex: none; margin-top: 2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #areaBanner a { color: inherit; font-weight: 600; }
+  #areaBanner .x { margin-left: auto; border: 0; background: none; color: inherit; font-size: 16px; line-height: 1; padding: 0 2px; }
+  .findCard { margin: 12px 0 8px; padding: 14px; border: 1px dashed var(--line); border-radius: var(--radius); font-size: 14px; }
   .me-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--me); border: 3px solid #fff;
             box-shadow: 0 0 0 6px rgba(47,111,222,.25); transform: translate(-50%, -50%); }
   .picked { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; background: var(--ink); border: 3px solid #fff;
@@ -159,6 +169,7 @@
     <div class="handle"></div>
     <div id="summary">Vinyl Watch</div>
     <div id="sub"></div>
+    <div id="areaBanner" class="hidden" role="status" aria-live="polite"></div>
   </div>
   <div class="tabs">
     <button data-tab="results" class="on">Records</button>
@@ -177,9 +188,8 @@
       </fieldset>
       <fieldset id="areaBox" class="hidden">
         <legend>Find record stores in a new place</legend>
-        <div class="hint" style="font-size:13px;margin-bottom:8px">Move the map to a place (Paris, Rouen…), then tap the button. Vinyl Watch looks for record shops there on OpenStreetMap and reads the ones that sell online. It takes 15–30 minutes; you'll get a notification if they're on.</div>
-        <div class="row"><input id="areaCode" type="password" placeholder="Access code" autocomplete="off" spellcheck="false" aria-label="Access code"></div>
-        <button id="areaBtn" class="btn" style="margin-top:8px">Find record stores in this map area</button>
+        <div class="hint" style="font-size:13px;margin-bottom:8px">Move the map to any place (Paris, Rouen…), then tap the button. Vinyl Watch looks for record shops there on OpenStreetMap and reads the ones that sell online. It takes 15–30 minutes: the progress shows at the top of the results, and you'll get a notification when it's done.</div>
+        <button id="areaBtn" class="btn">Find record stores in this map area</button>
         <div id="areaMsg"></div>
       </fieldset>
       <fieldset id="notifBox" class="hidden">
@@ -299,7 +309,18 @@ function updateCircle() {
 // "Search this area" appears when the user drags or zooms the map themselves.
 let flyingUntil = 0;                       // our own map moves don't count
 function flying(ms = 1500) { flyingUntil = Date.now() + ms; }
-const offerArea = () => { if (Date.now() > flyingUntil) $("searchArea").classList.remove("hidden"); };
+// Where Vinyl Watch knows no record store at all (a new city), the same button
+// asks for the area's stores to be found: one tap, then a notification.
+function knowsStoresIn(bounds) {
+  return state.stores.some((s) => bounds.contains([s.lat, s.lon]));
+}
+const offerArea = () => {
+  if (Date.now() <= flyingUntil) return;
+  const find = state.site && state.site.area_search && !knowsStoresIn(map.getBounds());
+  $("searchArea").textContent = find ? "Find record stores in this area" : "Search this area";
+  $("searchArea").dataset.find = find ? "1" : "";
+  $("searchArea").classList.remove("hidden");
+};
 map.on("dragend", offerArea);
 map.on("zoomend", offerArea);
 function hideSearchArea() { $("searchArea").classList.add("hidden"); }
@@ -308,6 +329,7 @@ $("searchArea").addEventListener("click", () => {
   updateCircle();
   $("searchArea").classList.add("hidden");
   runSearch();
+  if ($("searchArea").dataset.find) requestArea();
 });
 
 // Tap the map: offer to search from there.
@@ -465,8 +487,12 @@ function renderResults(data) {
   $("sub").textContent = `${where()} · ${data.stores.length} store${data.stores.length === 1 ? "" : "s"} searched`;
   if (data.results.length > 500) data.results = data.results.slice(0, 500);
   if (!data.stores.length) {
-    box.append(el("div", { class: "empty" }, "No record stores in this area yet.", el("br"), "Try a bigger distance, or zoom out and tap “Search this area”.",
-      state.site && state.site.area_search ? [el("br"), el("button", { class: "popbtn", onclick: () => { showTab("options"); setSheet("full"); $("areaBox").scrollIntoView({ block: "start" }); } }, "Find record stores here")] : null));
+    if (searchingHere()) {
+      box.append(el("div", { class: "empty" }, "Looking for record stores here right now.", el("br"), "They'll show up on the map when it's done."));
+    } else {
+      box.append(el("div", { class: "empty" }, "No record stores in this area yet.", el("br"), "Try a bigger distance, or zoom out and tap “Search this area”.",
+        state.site && state.site.area_search ? [el("br"), el("button", { class: "popbtn", onclick: () => requestArea() }, "Find record stores here")] : null));
+    }
     renderElsewhere(box, data);
     return;
   }
@@ -490,12 +516,16 @@ function renderResults(data) {
   }
   if (data.total > data.results.length) box.append(el("div", { class: "empty" }, `Showing the first ${data.results.length}.`));
   renderElsewhere(box, data);
+  if (state.site && state.site.area_search) {
+    box.append(el("div", { class: "findCard" }, "Missing a store around here? ",
+      el("button", { class: "popbtn", onclick: () => requestArea() }, "Find record stores in this area"),
+      el("div", { class: "hint", style: "margin-top:6px" }, "Looks for record shops on OpenStreetMap where the map is; takes 15–30 minutes.")));
+  }
 }
 
 // ------------------------------------------------------------- other sellers on Discogs
 // Discogs can't say which sellers are in a city, but its own marketplace can
 // filter by the country a seller ships from: link there for the area's country.
-const DISCOGS_COUNTRY = { "United States": "US", "United Kingdom": "UK" };
 const countryCache = JSON.parse(LS.getItem("vw.countries") || "{}");
 async function countryAt(lat, lon) {
   const k = `${lat.toFixed(1)},${lon.toFixed(1)}`;
@@ -515,15 +545,16 @@ async function userWants() {
   return state.wants[key];
 }
 async function renderElsewhere(box, data) {
-  const c = data.center;
+  // The place being looked at: the map's middle for "Search this area", else the pin.
+  const mc = map.getCenter();
+  const c = state.mode === "area" ? { lat: mc.lat, lon: mc.lng } : data.center;
   if (!c || !state.user) return;
   const holder = el("div", { class: "elsewhere" });
   box.append(holder);
   let country, wants;
   try { [country, wants] = await Promise.all([countryAt(c.lat, c.lon), userWants()]); } catch { holder.remove(); return; }
   if (!country || !wants.length || !holder.isConnected) { holder.remove(); return; }
-  const dc = DISCOGS_COUNTRY[country] || country;
-  const q = new URLSearchParams({ ships_from: dc }).toString();
+  const q = new URLSearchParams({ ships_from: country }).toString();   // Discogs uses English names: "United States"
   const found = new Set(data.results.map((r) => r.record.release_id));
   const rest = wants.filter((w) => !found.has(w.release_id));
   holder.append(el("h3", {}, `Other sellers on Discogs in ${country}`),
@@ -536,66 +567,115 @@ async function renderElsewhere(box, data) {
 }
 
 // ------------------------------------------------------------- find stores in a new place
+// No code: the site only accepts usernames it publishes, and a few searches a day.
 const AREA_MAX_KM = 25;
 function areaRequests() { return JSON.parse(LS.getItem("vw.areaReqs") || "[]"); }
 function saveAreaRequests(list) { LS.setItem("vw.areaReqs", JSON.stringify(list.slice(-5))); }
 const AREA_STATUS = {
-  queued: "waiting for its turn",
-  searching: "looking for record shops",
-  reading: "reading their stock",
-  done: "done",
-  failed: "it didn't work",
+  queued: "Waiting for its turn",
+  searching: "Looking for record shops",
+  reading: "Reading their stock",
+  done: "Done",
+  failed: "It didn't work",
 };
+function searchingHere() {   // a search under way for the place on screen?
+  const b = map.getBounds();
+  return areaRequests().some((q) => !["done", "failed", "gone"].includes(q.status) && b.contains([q.lat, q.lon]));
+}
 function setupAreas() {
   if (!state.site || !state.site.area_search) return;
   $("areaBox").classList.remove("hidden");
-  $("areaCode").value = LS.getItem("vw.areaCode") || "";
-  $("areaBtn").onclick = requestArea;
+  $("areaBtn").onclick = () => requestArea();
   showAreaRequests();
   pollAreas();
 }
-function viewRadiusKm() {
+function viewArea() {
   const c = map.getCenter(), b = map.getBounds();
   const half = Math.min(VWSearch.distanceKm(c.lat, c.lng, b.getNorth(), c.lng), VWSearch.distanceKm(c.lat, c.lng, c.lat, b.getEast()));
-  return { lat: c.lat, lon: c.lng, km: half };
+  return { lat: c.lat, lon: c.lng, km: Math.min(Math.max(half, 0.3), AREA_MAX_KM) };
+}
+async function placeName(lat, lon) {   // "Rouen", for the progress line and the notification
+  try {
+    const u = new URL("https://nominatim.openstreetmap.org/reverse");
+    for (const [a, v] of Object.entries({ lat: lat.toFixed(3), lon: lon.toFixed(3), zoom: 10, format: "jsonv2" })) u.searchParams.set(a, v);
+    const r = await fetch(u, { headers: { "Accept-Language": navigator.language || "fr" } });
+    const a = r.ok ? ((await r.json()).address || {}) : {};
+    return a.city || a.town || a.village || a.municipality || a.county || null;
+  } catch { return null; }
 }
 async function requestArea() {
-  const msg = $("areaMsg");
-  const code = $("areaCode").value.trim();
-  if (!code) { msg.replaceChildren(el("div", { class: "areaReq" }, "Type the access code first.")); return; }
-  const v = viewRadiusKm();
-  if (v.km > AREA_MAX_KM) { msg.replaceChildren(el("div", { class: "areaReq" }, `Zoom in a little: the map shows more than ${AREA_MAX_KM * 2} km across.`)); return; }
+  if (!state.user) { showTab("options"); $("user").focus(); banner("failed", "Enter your Discogs username first, then try again."); return; }
+  const v = viewArea();
   $("areaBtn").disabled = true;
+  banner("", "Asking…", true);
   try {
+    const label = await placeName(v.lat, v.lon);
     const r = await api("api/areas", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, lat: +v.lat.toFixed(5), lon: +v.lon.toFixed(5), radius_km: +Math.max(0.3, v.km).toFixed(2), user: state.user || null }) });
-    LS.setItem("vw.areaCode", code);
-    saveAreaRequests([...areaRequests(), { id: r.id, at: Date.now(), lat: v.lat, lon: v.lon, km: v.km, status: "queued", started: r.started }]);
+      body: JSON.stringify({ user: state.user, lat: +v.lat.toFixed(5), lon: +v.lon.toFixed(5), radius_km: +v.km.toFixed(2), label }) });
+    saveAreaRequests([...areaRequests(), { id: r.id, at: Date.now(), lat: v.lat, lon: v.lon, km: v.km, label, status: "queued", started: r.started }]);
+    showTab("results");
+    if (sheetState === "peek") setSheet("half");
     showAreaRequests();
     pollAreas();
+    runSearch();
   } catch (e) {
-    msg.replaceChildren(el("div", { class: "areaReq err" }, e.message));
+    banner("failed", "Couldn't start the search: " + e.message);
   }
   $("areaBtn").disabled = false;
 }
+function banner(kind, text, spinning = false, extra = null) {
+  const b = $("areaBanner");
+  b.className = kind;
+  b.replaceChildren(...(spinning ? [el("span", { class: "spin" })] : []), el("div", {}, text, extra),
+    el("button", { class: "x", "aria-label": "Hide", onclick: () => { b.classList.add("hidden"); markSeen(); } }, "×"));
+}
+function markSeen() {
+  saveAreaRequests(areaRequests().map((q) => ["done", "failed"].includes(q.status) ? { ...q, seen: true } : q));
+}
 function showAreaRequests() {
-  const list = areaRequests().slice().reverse();
-  $("areaMsg").replaceChildren(...list.map((q) => {
+  const list = areaRequests();
+  // Options: the last few requests
+  $("areaMsg").replaceChildren(...list.slice().reverse().map((q) => {
     const when = new Date(q.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
-    const where = q.label || `${q.lat.toFixed(2)}, ${q.lon.toFixed(2)}`;
     const res = q.result ? ` — ${q.result.found} shop${q.result.found === 1 ? "" : "s"}, ${q.result.readable} with online stock` : "";
-    const hint = q.status === "queued" && q.started === false ? " (it will run with the next daily update)" : "";
-    return el("div", { class: "areaReq" }, `${when} · ${where}: ${AREA_STATUS[q.status] || q.status}${res}${hint}`,
-      q.error ? ` (${q.error})` : null,
-      q.status === "done" ? [" · ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); setPoint(q.lat, q.lon, "picked"); } }, "show")] : null);
+    return el("div", { class: "areaReq" }, `${when} · ${q.label || `${q.lat.toFixed(2)}, ${q.lon.toFixed(2)}`}: ${AREA_STATUS[q.status] || q.status}${res}`,
+      q.status === "done" ? [" · ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); showArea(q); } }, "show")] : null);
   }));
+  // Results: a banner for the latest request that's running or not yet seen
+  const q = list.slice().reverse().find((x) => !["done", "failed", "gone"].includes(x.status) || !x.seen);
+  if (!q || q.status === "gone") { $("areaBanner").classList.add("hidden"); return; }
+  const where = q.label || "this area";
+  if (q.status === "done") {
+    const r = q.result || {};
+    const recs = r.in_stock != null ? `, ${r.in_stock} of your records in stock` : "";
+    banner("done", `${where}: ${r.found ?? "?"} record shop${r.found === 1 ? "" : "s"} found, ${r.readable ?? "?"} with online stock${recs}. `,
+      false, el("a", { href: "#", onclick: (e) => { e.preventDefault(); showArea(q); } }, "Show"));
+  } else if (q.status === "failed") {
+    banner("failed", `${where}: the search didn't work${q.error ? ` (${q.error})` : ""}. Try again later.`);
+  } else {
+    const mins = Math.round((Date.now() - q.at) / 60000);
+    const notif = typeof Notification !== "undefined" && Notification.permission === "granted";
+    banner("", `${AREA_STATUS[q.status] || "Working"} in ${where}… started ${mins < 1 ? "just now" : `${mins} min ago`}, usually 15–30 min. ` +
+      (q.started === false ? "It will run with the next daily update. " : ""), true,
+      notif ? "You'll get a notification." : el("a", { href: "#", onclick: (e) => { e.preventDefault(); showTab("options"); setSheet("full"); $("notifBox").scrollIntoView({ block: "start" }); } }, "Turn on notifications to be told when it's done."));
+  }
+}
+function showArea(q) {
+  markSeen();
+  $("areaBanner").classList.add("hidden");
+  const want = q.km;
+  state.radiusIdx = RADII.reduce((best, r, i) => Math.abs(r - want) < Math.abs(RADII[best] - want) ? i : best, 0);
+  $("radius").value = state.radiusIdx;
+  LS.setItem("vw.radiusIdx", state.radiusIdx);
+  showTab("results");
+  setPoint(q.lat, q.lon, "picked");
 }
 let areaTimer = null;
 async function pollAreas() {
   clearTimeout(areaTimer);
   const list = areaRequests();
   const open = list.filter((q) => !["done", "failed", "gone"].includes(q.status));
-  if (!open.length) return;
+  if (!open.length) { showAreaRequests(); return; }
   let finished = false;
   for (const q of open) {
     try {
@@ -604,19 +684,20 @@ async function pollAreas() {
       const d = await r.json();
       if (!d.ok) continue;
       if (d.status === "done" && q.status !== "done") finished = true;
-      Object.assign(q, { status: d.status, result: d.result, error: d.error, label: (d.result && d.result.label) || d.label || q.label });
+      Object.assign(q, { status: d.status, result: d.result, error: d.error, label: (d.result && d.result.label) || q.label || d.label });
     } catch { /* offline: try again later */ }
   }
   saveAreaRequests(list);
-  showAreaRequests();
   if (finished) {   // the map was republished: load the new stores
     state.stores = await fetch("data/stores.json", { cache: "no-cache" }).then((r) => r.json()).catch(() => state.stores);
     state.userData = {};
     drawPins([]);
     runSearch();
   }
-  areaTimer = setTimeout(pollAreas, 60_000);
+  showAreaRequests();
+  areaTimer = setTimeout(pollAreas, 30_000);
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state.site) pollAreas(); });
 
 function renderRec(r) {
   const thumb = safeUrl(r.record.thumb);

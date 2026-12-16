@@ -82,7 +82,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          AREA_ACCESS_CODE: ${{ secrets.AREA_ACCESS_CODE }}
           AREA_GITHUB_TOKEN: ${{ secrets.AREA_GITHUB_TOKEN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
@@ -92,12 +91,12 @@ jobs:
           # wrangler.toml: the site folder, plus the store for notification subscriptions
           python vinyl.py push-setup
           npx --yes wrangler@4 pages project create vinyl-watch --production-branch=main 2> /dev/null || true
-          # "Find record stores here": the access code typed in the app, and the token that
-          # lets the site start this workflow, kept as Cloudflare secrets of the site.
-          if [ -n "$AREA_ACCESS_CODE" ]; then
+          # "Find record stores here": the token that lets the site start this workflow,
+          # kept as a Cloudflare secret of the site.
+          if [ -n "$AREA_GITHUB_TOKEN" ]; then
             f="$RUNNER_TEMP/area-secrets.json"
-            python -c 'import json, os; print(json.dumps({k: v for k, v in {"AREA_CODE": os.environ["AREA_ACCESS_CODE"].strip(), "GITHUB_TOKEN": os.environ.get("AREA_GITHUB_TOKEN", "").strip()}.items() if v}))' > "$f"
-            npx --yes wrangler@4 pages secret bulk "$f" --project-name=vinyl-watch > /dev/null && echo "Area search secrets set."
+            python -c 'import json, os; print(json.dumps({"GITHUB_TOKEN": os.environ["AREA_GITHUB_TOKEN"].strip()}))' > "$f"
+            npx --yes wrangler@4 pages secret bulk "$f" --project-name=vinyl-watch > /dev/null && echo "Area search token set."
             rm -f "$f"
           fi
           npx --yes wrangler@4 pages deploy --branch=main --commit-dirty=true
