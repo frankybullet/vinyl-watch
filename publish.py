@@ -19,6 +19,7 @@ import yaml
 
 import db
 import matcher
+import push
 import search
 import watcher
 from watcher import log
@@ -28,8 +29,9 @@ WEB = ROOT / "web"
 USERS_FILE = ROOT / "users.yaml"
 
 
-def site_users(path=USERS_FILE):
+def site_users(path=None):
     """Discogs usernames to match daily and publish: users.yaml plus $DISCOGS_USERNAME."""
+    path = path or USERS_FILE
     users = []
     if Path(path).exists():
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
@@ -74,13 +76,15 @@ def export_site(con, outdir, users):
         shutil.rmtree(out)
     (out / "data" / "users").mkdir(parents=True)
     shutil.copy(WEB / "map.html", out / "index.html")
-    for name in ("vwsearch.js", "manifest.webmanifest", "icon.svg"):
+    for name in ("vwsearch.js", "sw.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
+                 "apple-touch-icon.png"):
         shutil.copy(WEB / name, out / name)
     # Cloudflare Pages: short cache for the daily data, basic safety headers.
     (out / "_headers").write_text(
         "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n"
         "  Permissions-Policy: geolocation=(self), camera=(), microphone=()\n"
-        "/data/*\n  Cache-Control: public, max-age=300\n", encoding="utf-8")
+        "/data/*\n  Cache-Control: public, max-age=300\n"
+        "/sw.js\n  Cache-Control: no-cache\n", encoding="utf-8")
 
     stores = search.stores_in_area(con)
     for s in stores:
@@ -97,7 +101,8 @@ def export_site(con, outdir, users):
     _write_json(out / "data" / "site.json", {
         "version": watcher.VERSION, "generated_at": db.now_iso(), "users": published,
         "default_user": published[0] if published else "",
-        "default_center": {"lat": 45.5225, "lon": -73.5800}})
+        "default_center": {"lat": 45.5225, "lon": -73.5800},
+        "push_public_key": push.public_key()})
     return published
 
 
@@ -145,10 +150,12 @@ def notify(new, errors=()):
 # The daily routine
 # --------------------------------------------------------------------------
 
-def daily(con, settings, site_dir="site", alerts=True):
+def daily(con, settings, site_dir="site", alerts=True, push_file=None):
+    """push_file: where to queue each user's new matches for app notifications,
+    sent by `vinyl.py push-send` once the updated site is published."""
     users = site_users()
     owner = os.environ.get("DISCOGS_USERNAME", "").strip()
-    before = match_keys(con, owner) if owner else set()
+    before = {u: match_keys(con, u) for u in users}
 
     for u in users:
         try:
@@ -162,12 +169,19 @@ def daily(con, settings, site_dir="site", alerts=True):
     matcher.match_all(con, settings)
 
     errors = [k for k, v in statuses.items() if v != "ok"]
+    new_by_user = {}
+    for u in users:
+        new = alert_dicts(con, u, match_keys(con, u) - before.get(u, set()))
+        log(f"{len(new)} new match(es) for {u}.")
+        if new:
+            new_by_user[u] = new
     if owner and alerts:
-        new = match_keys(con, owner) - before
-        log(f"{len(new)} new match(es) for {owner}.")
-        notify(alert_dicts(con, owner, new), errors)
+        notify(new_by_user.get(owner, []), errors)      # ntfy / email, owner only
+    if push_file:
+        Path(push_file).parent.mkdir(parents=True, exist_ok=True)
+        Path(push_file).write_text(json.dumps(new_by_user, ensure_ascii=False), encoding="utf-8")
     published = export_site(con, site_dir, users)
     log(f"Site written to {site_dir}/ for {', '.join(published) or 'nobody'}.")
     if errors:
         log(f"Not read this time: {', '.join(errors)}")
-    return {"crawled": statuses, "published": published}
+    return {"crawled": statuses, "published": published, "new": new_by_user}

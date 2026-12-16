@@ -12,6 +12,9 @@ Vinyl Watch: central crawler, matching and search, from the command line.
   python vinyl.py search [USER] [--near LAT,LON] [--radius KM] [--kinds exact,title]
   python vinyl.py status                   stores, last crawl, items in stock
   python vinyl.py export [DIR]             write the static map site (default: site/)
+  python vinyl.py push-setup               create the notifications store, write wrangler.toml
+  python vinyl.py push-send [FILE]         send the app notifications queued by `daily`
+  python vinyl.py push-test                send a test notification to every subscribed phone
   python vinyl.py daily [DIR] [--no-alerts]
                                            what the daily GitHub run does: copy the
                                            wantlists in users.yaml, crawl what's due,
@@ -47,6 +50,10 @@ def main(argv=None):
     d = sub.add_parser("daily")
     d.add_argument("dir", nargs="?", default="site")
     d.add_argument("--no-alerts", action="store_true")
+    d.add_argument("--push-file", default="data/pending_push.json")
+    sub.add_parser("push-setup")
+    sub.add_parser("push-send").add_argument("file", nargs="?", default="data/pending_push.json")
+    sub.add_parser("push-test")
     args = ap.parse_args(argv)
 
     con = db.connect()
@@ -69,7 +76,11 @@ def main(argv=None):
         print(f"Site written to {args.dir}/ for: {', '.join(publish.export_site(con, args.dir, publish.site_users()))}")
     elif args.cmd == "daily":
         import publish
-        publish.daily(con, settings, args.dir, alerts=not args.no_alerts)
+        publish.daily(con, settings, args.dir, alerts=not args.no_alerts, push_file=args.push_file)
+    elif args.cmd in ("push-setup", "push-send", "push-test"):
+        import push
+        {"push-setup": push.setup, "push-test": push.send_test,
+         "push-send": lambda: push.send_pending(args.file)}[args.cmd]()
     elif args.cmd in ("sync", "match", "search") and not user:
         sys.exit("Give a Discogs username, or set DISCOGS_USERNAME.")
     elif args.cmd == "sync":

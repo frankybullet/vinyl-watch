@@ -9,3 +9,8 @@ data/
 *.db-shm
 # static site written by vinyl.py export/daily (published by GitHub Actions)
 site/
+# private notification key, only to copy into the VAPID_PRIVATE_KEY GitHub secret; delete after
+VAPID_PRIVATE_KEY.txt
+# Cloudflare settings written by "vinyl.py push-setup" in the daily run
+wrangler.toml
+.wrangler/

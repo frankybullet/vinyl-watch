@@ -35,6 +35,7 @@ from the stores. Adding users must not add requests to stores.
 | `publish.py` | The daily routine (`daily`: sync users → crawl → match → owner alerts via ntfy/email → export) and the static site export (`export_site`). |
 | `web/vwsearch.js` | Area search in the browser for the static site; mirrors `search.py`. `tests/test_static.py` runs it in Node and checks it agrees with Python: change both together. |
 | `users.yaml` | Discogs usernames matched daily and published (owner = `DISCOGS_USERNAME`, always included). |
+| `push.py`, `web/sw.js`, `functions/api/subscribe.js` | App notifications (Web Push). The page subscribes via the Pages Function, which stores subscriptions in Cloudflare KV (`vinyl-watch-subscriptions`, bound as `SUBS` through a generated `wrangler.toml`). The daily run queues each user's new matches (`data/pending_push.json`) and `vinyl.py push-send` sends them after publishing (pywebpush, `requirements-push.txt`, CI only). VAPID public key: `push_public_key.txt`; private key: `VAPID_PRIVATE_KEY` secret, never in the repo. iPhone: home-screen app only (iOS 16.4+). |
 | `app.py` + `web/index.html` | Old local Flask UI on http://localhost:5050 (reads stores directly). |
 | `web/map.html` | Map page at http://localhost:5050/map (Leaflet + OSM tiles, no build step). Reads only `/api/v2`. Bottom sheet on phones, side panel ≥900px. Store text is inserted with textContent only (never innerHTML) and links must be http(s). |
 | `db.py` | SQLite database: schema (with upgrades via `PRAGMA user_version`), store seeding, crawl schedule (`is_due`), catalogue saving (full vs partial crawls), wantlist, matches. |
@@ -82,7 +83,7 @@ Static site on Cloudflare Pages, built by the daily GitHub Actions run; no
 server. The repo is private (so no free GitHub Pages); Actions budget is 2,000
 min/month and a crawl takes ~35 min, so keep it to one crawl a day. Repository
 secrets: `DISCOGS_TOKEN`, `DISCOGS_USERNAME`, `CLOUDFLARE_API_TOKEN`,
-`CLOUDFLARE_ACCOUNT_ID`; optional `NTFY_TOPIC`, `SMTP_*`, `EMAIL_TO`. The local
+`CLOUDFLARE_ACCOUNT_ID`, `VAPID_PRIVATE_KEY` (app notifications); optional `NTFY_TOPIC`, `SMTP_*`, `EMAIL_TO`. The local
 app (`/map`) and the static site share `web/map.html`: it uses
 `data/site.json` if present (static mode), else `/api/v2`.
 

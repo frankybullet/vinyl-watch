@@ -12,7 +12,7 @@
 <script src="vwsearch.js"></script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <style>
   :root {
@@ -165,6 +165,11 @@
           <button id="sync" class="btn">Load wantlist</button>
         </div>
         <div class="hint" id="syncMsg">Copies your wantlist from Discogs (public wantlists only).</div>
+      </fieldset>
+      <fieldset id="notifBox" class="hidden">
+        <legend>Notifications</legend>
+        <div class="hint" id="notifMsg" style="font-size:13px;margin-bottom:8px"></div>
+        <button id="notifBtn" class="btn hidden"></button>
       </fieldset>
       <fieldset>
         <legend>Distance: <span id="radiusLabel"></span></legend>
@@ -504,10 +509,13 @@ for (const box of document.querySelectorAll("input[name=kind], input[name=stype]
 }
 $("maxPrice").value = LS.getItem("vw.maxPrice") || "";
 $("maxPrice").addEventListener("input", () => { LS.setItem("vw.maxPrice", $("maxPrice").value); debouncedSearch(); });
-$("user").addEventListener("change", () => {
+$("user").addEventListener("change", async () => {
   state.user = $("user").value.trim();
   LS.setItem("vw.user", state.user);
   runSearch();
+  const sub = state.site && state.user ? await currentSub().catch(() => null) : null;
+  if (sub) saveSub(sub).catch((e) => { $("notifMsg").textContent = e.message; });
+  if (state.site) showNotifState();
 });
 
 let debounceTimer;
@@ -535,6 +543,93 @@ async function syncWantlist() {
   }
 }
 $("sync").addEventListener("click", syncWantlist);
+
+// ------------------------------------------------------------- notifications (static site only)
+// The daily run sends each user's new matches to the phones that turned this on
+// (push.py). On iPhone this only works from the home-screen app (iOS 16.4+).
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isInstalled = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let swReg = null;
+
+function b64ToBytes(s) {
+  const b = atob((s + "=".repeat((4 - s.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+async function currentSub() { return swReg ? swReg.pushManager.getSubscription() : null; }
+
+async function showNotifState() {
+  const box = $("notifBox"), msg = $("notifMsg"), btn = $("notifBtn");
+  if (!state.site || !state.site.push_public_key) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  btn.classList.add("hidden");
+  if (isIOS && !isInstalled) {
+    msg.textContent = "On iPhone, notifications work from the home-screen app: tap Share → Add to Home Screen, then open Vinyl Watch from your home screen and come back here.";
+    return;
+  }
+  if (!pushSupported) { msg.textContent = "This browser can't receive notifications."; return; }
+  if (Notification.permission === "denied") {
+    msg.textContent = isIOS ? "Notifications are blocked. Turn them on in the iPhone's Settings → Notifications → Vinyl Watch."
+                            : "Notifications are blocked for this site in the browser's settings.";
+    return;
+  }
+  const sub = await currentSub();
+  btn.classList.remove("hidden");
+  if (sub && Notification.permission === "granted") {
+    msg.textContent = `On: you'll get a notification when new records from ${state.user || "your"} wantlist are in stock (checked every morning).`;
+    btn.textContent = "Turn off notifications";
+    btn.onclick = notifOff;
+  } else {
+    msg.textContent = "Get a notification when records from your wantlist show up in a store.";
+    btn.textContent = "Turn on notifications";
+    btn.onclick = notifOn;
+  }
+}
+
+async function saveSub(sub) {
+  await api("api/subscribe", { method: "POST", headers: { "Content-Type": "application/json" },
+                               body: JSON.stringify({ user: state.user, subscription: sub.toJSON() }) });
+}
+
+async function notifOn() {
+  const btn = $("notifBtn"), msg = $("notifMsg");
+  if (!state.user) { msg.textContent = "Enter your Discogs username first."; return; }
+  btn.disabled = true;
+  try {
+    // Ask straight away: iPhone only shows the question right after a tap.
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { await showNotifState(); return; }
+    swReg = swReg || await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.ready;
+    const sub = await swReg.pushManager.subscribe({ userVisibleOnly: true,
+                                                    applicationServerKey: b64ToBytes(state.site.push_public_key) });
+    await saveSub(sub);
+    await swReg.showNotification("Notifications are on", { body: "Vinyl Watch will tell you when a wantlist record is in stock nearby.",
+                                                           icon: "icon-192.png", tag: "vw-on" });
+  } catch (e) {
+    msg.textContent = "Couldn't turn notifications on: " + e.message;
+    btn.disabled = false;
+    return;
+  }
+  btn.disabled = false;
+  await showNotifState();
+}
+
+async function notifOff() {
+  const sub = await currentSub();
+  if (sub) {
+    await api("api/subscribe", { method: "DELETE", headers: { "Content-Type": "application/json" },
+                                 body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+  }
+  await showNotifState();
+}
+
+async function setupPush() {
+  if (!state.site || !state.site.push_public_key || !pushSupported) { showNotifState(); return; }
+  try { swReg = await navigator.serviceWorker.register("sw.js"); } catch { swReg = null; }
+  showNotifState();
+}
 
 // ------------------------------------------------------------- tabs & sheet
 function showTab(name) {
@@ -655,6 +750,7 @@ $("locate").addEventListener("click", () => locate());
     return;
   }
   drawPins([]);
+  setupPush();
   // Use the last place, then try the device's location.
   const last = JSON.parse(LS.getItem("vw.point") || "null");
   if (last && last.source === "picked") setPoint(last.lat, last.lon, "picked");

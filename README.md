@@ -184,3 +184,15 @@ On your phone, open the address and use **Add to Home Screen** to get an app ico
 
 **Friends:** add their Discogs username to `users.yaml` (their wantlist must be
 public), commit, push, and run the workflow (or wait for the next morning).
+
+**Notifications on your phone (from the Vinyl Watch app)**
+1. Add the GitHub secret `VAPID_PRIVATE_KEY` (the private notification key).
+2. On iPhone (iOS 16.4 or later), open the map in Safari → **Share → Add to Home
+   Screen**. Open **Vinyl Watch from the home screen**, go to **Options →
+   Turn on notifications**, and allow them.
+3. To check it works: **Actions → Daily crawl → Run workflow**, tick
+   **"Also send a test notification"**, and run.
+
+After that, each morning's run sends a notification when new records from your
+wantlist are in stock. Turn it off in the same place in Options, or in the
+iPhone's Settings → Notifications → Vinyl Watch.

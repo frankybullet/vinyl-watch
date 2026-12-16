@@ -10,7 +10,12 @@ on:
     # 9:00 UTC = 4:00 in Montreal in winter (5:00 in summer), so it's fresh by morning.
     # GitHub may start scheduled runs a little late.
     - cron: "0 9 * * *"
-  workflow_dispatch: {}   # "Run workflow" button, e.g. after adding a friend to users.yaml
+  workflow_dispatch:      # "Run workflow" button, e.g. after adding a friend to users.yaml
+    inputs:
+      test_push:
+        description: "Also send a test notification to every phone that turned notifications on"
+        type: boolean
+        default: false
 
 permissions:
   contents: write         # to save the database on the "database" release
@@ -32,7 +37,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -r requirements-push.txt
 
       - name: Get the database from the last run
         run: |
@@ -76,5 +81,17 @@ jobs:
             echo "Cloudflare secrets aren't set up yet, so the map isn't published this time."
             exit 0
           fi
+          # wrangler.toml: the site folder, plus the store for notification subscriptions
+          python vinyl.py push-setup
           npx --yes wrangler@4 pages project create vinyl-watch --production-branch=main 2> /dev/null || true
-          npx --yes wrangler@4 pages deploy site --project-name=vinyl-watch --branch=main --commit-dirty=true
+          npx --yes wrangler@4 pages deploy --branch=main --commit-dirty=true
+
+      - name: Send app notifications
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          TEST_PUSH: ${{ inputs.test_push }}
+        run: |
+          python vinyl.py push-send
+          if [ "$TEST_PUSH" = "true" ]; then python vinyl.py push-test; fi

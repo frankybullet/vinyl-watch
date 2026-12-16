@@ -138,7 +138,7 @@ def map_page():
     return send_file(ROOT / "web" / "map.html")
 
 
-@app.get("/<any('vwsearch.js', 'manifest.webmanifest', 'icon.svg'):name>")
+@app.get("/<any('vwsearch.js', 'sw.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'):name>")
 def web_asset(name):
     return send_file(ROOT / "web" / name)
 
