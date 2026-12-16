@@ -40,7 +40,7 @@ OVERPASS_SERVERS = ["https://overpass-api.de/api/interpreter",
 OVERPASS_WAITS = (0, 60)   # seconds before each round over the servers; then Nominatim
 sleep = time.sleep                   # replaced in tests
 MAX_RADIUS_KM = 25
-MAX_SHOPS = 60
+MAX_SHOPS = 150   # nearest shops kept per search (big cities have well over 60 in 25 km)
 RECORD_WORDS = r"disqu|vinyl|record|platten|dischi|discos"
 DISCOGS_LINK = re.compile(r"discogs\.com/(?:[a-z]{2}/)?(?:seller|user)/([A-Za-z0-9._-]{2,40})", re.I)
 CURRENCY = {"CA": "CAD", "US": "USD", "GB": "GBP", "CH": "CHF", "JP": "JPY", "AU": "AUD"}
@@ -259,15 +259,20 @@ def area_country(lat, lon):
     return name    # Discogs' ships_from uses the same English names ("United States", "Canada")
 
 
+CITY_SHORT = {"new york": "nyc", "brooklyn": "nyc", "los angeles": "la", "san francisco": "sf",
+              "london": "london", "chicago": "chicago", "montreal": "mtl", "montréal": "mtl"}
+
+
 def seller_guesses(name, city):
     words = norm(name).replace("'", "").split()
     core = "".join(w for w in words if w not in IGNORED_WORDS and w != norm(city))
+    short = CITY_SHORT.get(norm(city), "")
     out = []
-    for g in ("".join(words), core, core + "records", core + norm(city).replace(" ", ""), "_".join(words),
-              core + ".fr"):
+    for g in ("".join(words), core, core + "records", core + norm(city).replace(" ", ""),
+              core + short if short else "", "_".join(words), core + ".fr"):
         if len(g) >= 6 and g not in out:
             out.append(g)
-    return out[:6]
+    return out[:7]
 
 
 def guess_discogs_seller(name, city, country):
@@ -344,6 +349,15 @@ def discover(con, lat, lon, radius_km, settings=None, area_id=None, label=None, 
     new, readable = [], 0
     for shop in shops:
         same = next((s for s in known if same_store(shop, s)), None)
+        if same and same["type"] == "none" and same["origin"] == "found":
+            # A pin from an earlier search: the name guesses may have improved
+            # since. Discogs only; the shop's own website isn't asked again.
+            g = guess_discogs_seller(shop["name"], shop["city"] or main_city, country)
+            if g:
+                db.upsert_store(con, same["slug"], type="discogs", seller=g["seller"], enabled=True,
+                                notes=f"Found on OpenStreetMap (Discogs shop {g['seller']}, {g['count']:,} listings).")
+                same = dict(db.get_store(con, same["slug"]))
+                log(f"  ~ {shop['name']}: now readable, Discogs shop {g['seller']}, {g['count']:,} listings")
         if same:
             readable += same["type"] != "none"
             continue
@@ -364,7 +378,9 @@ def discover(con, lat, lon, radius_km, settings=None, area_id=None, label=None, 
         readable += p["type"] != "none"
         new.append(slug)
         log(f"  + {shop['name']}: {p['how']}")
-    label = label or main_city or f"{lat:.3f}, {lon:.3f}"
+    # Name it after the city most of its shops are in (the map's middle can be
+    # across a river: Weehawken for New York); else the app's label.
+    label = main_city or label or f"{lat:.3f}, {lon:.3f}"
     until = (now + timedelta(days=float(settings.get("area_active_days", 30)))).isoformat(timespec="seconds")
     with con:
         con.execute("INSERT OR REPLACE INTO areas (id, label, lat, lon, radius_km, requested_by, created_at, "

@@ -439,3 +439,15 @@ def test_shared_discogs_inventory_is_read_once():
     assert "Academy Records" in db.get_store(con, "academy-cds")["notes"]
     assert db.get_store(con, "academy")["type"] == "discogs" and db.get_store(con, "other")["type"] == "discogs"
     assert areas.merge_shared_sellers(con) == []
+
+
+def test_city_short_name_guess():
+    assert "roughtradenyc" in areas.seller_guesses("Rough Trade", "New York")
+
+
+def test_area_is_named_after_its_shops_city(monkeypatch):
+    shops = areas.shops_from_overpass(OVERPASS, *PARIS)
+    discover_setup(monkeypatch, shops)
+    con = db.connect(":memory:")
+    res = areas.discover(con, *PARIS, 1.5, {}, label="Weehawken", now=T0)
+    assert res["label"] == shops[0]["city"]
