@@ -345,3 +345,64 @@ def test_instrument_shops_are_left_out():
     ]}
     assert [s["name"] for s in areas.shops_from_overpass(data, 41.9, -87.67)][:2] == ["Shuga Records", "Guitar Vinyl Records"]
     assert len(areas.shops_from_overpass(data, 41.9, -87.67)) == 2
+
+
+class Resp:
+    def __init__(self, status, data=None):
+        self.status_code, self._data = status, data
+
+    def json(self):
+        return self._data
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(self.status_code)
+
+
+def test_busy_map_server_falls_back_to_a_mirror(monkeypatch):
+    calls = []
+
+    def post(url, data=None, timeout=None):
+        calls.append(url)
+        return Resp(502) if "overpass-api.de" in url else Resp(200, OVERPASS)
+    monkeypatch.setattr(watcher.session, "post", post)
+    monkeypatch.setattr(areas, "log", lambda m: None)
+    assert [s["name"] for s in areas.find_shops(*PARIS, 1.5)] == ["Betino's Record Shop", "Blazing"]
+    assert len(calls) == 2 and "kumi" in calls[1]
+
+
+NOMINATIM = [
+    {"category": "shop", "type": "music", "name": "Shuga Records", "lat": "41.9095", "lon": "-87.6770",
+     "address": {"house_number": "1272", "road": "North Milwaukee Avenue", "city": "Chicago", "postcode": "60622",
+                 "country_code": "us"}, "extratags": {}},
+    {"category": "shop", "type": "music", "name": "Far Away Records", "lat": "42.2", "lon": "-87.6770",
+     "address": {}, "extratags": {}},                                # inside the square, outside the circle
+    {"category": "amenity", "type": "theatre", "name": "Not a shop", "lat": "41.909", "lon": "-87.677"},
+]
+
+
+def test_nominatim_when_overpass_is_down(monkeypatch):
+    monkeypatch.setattr(watcher.session, "post", lambda url, data=None, timeout=None: Resp(502))
+    monkeypatch.setattr(watcher.session, "get", lambda url, params=None, timeout=None: Resp(200, NOMINATIM))
+    monkeypatch.setattr(areas, "sleep", lambda s: None)
+    monkeypatch.setattr(areas, "log", lambda m: None)
+    shops = areas.find_shops(41.9088, -87.6776, 2)
+    assert [(s["name"], s["address"], s["country"]) for s in shops] == \
+        [("Shuga Records", "1272 North Milwaukee Avenue, 60622 Chicago", "US")]
+
+
+def test_all_map_servers_busy_keeps_the_request_for_later(monkeypatch):
+    monkeypatch.setattr(watcher.session, "post", lambda url, data=None, timeout=None: Resp(504))
+    monkeypatch.setattr(watcher.session, "get", lambda url, params=None, timeout=None: Resp(503))
+    monkeypatch.setattr(areas, "sleep", lambda s: None)
+    monkeypatch.setattr(areas, "log", lambda m: None)
+    with pytest.raises(areas.MapServersBusy):
+        areas.find_shops(*PARIS, 1.5)
+    req = {"id": "e" * 16, "lat": 40.7, "lon": -74.0, "radius_km": 25, "user": "me", "status": "queued"}
+    cf = FakeCF({"area:x": dict(req)})
+    con = db.connect(":memory:")
+    assert areas.process_requests(con, {}, cf, now=T0) == []
+    assert cf.kv["area:x"]["status"] == "queued" and cf.kv["area:x"]["tries"] == 1
+    areas.process_requests(con, {}, cf, now=T0)
+    areas.process_requests(con, {}, cf, now=T0)
+    assert cf.kv["area:x"]["status"] == "failed"          # gives up after 3 runs

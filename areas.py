@@ -33,7 +33,12 @@ import watcher
 from search import distance_km
 from watcher import log, norm
 
-OVERPASS = "https://overpass-api.de/api/interpreter"
+# The main Overpass server and two public mirrors: when one is busy, try the next.
+OVERPASS_SERVERS = ["https://overpass-api.de/api/interpreter",
+                    "https://overpass.kumi.systems/api/interpreter",
+                    "https://overpass.private.coffee/api/interpreter"]
+OVERPASS_WAITS = (0, 60)   # seconds before each round over the servers; then Nominatim
+sleep = time.sleep                   # replaced in tests
 MAX_RADIUS_KM = 25
 MAX_SHOPS = 60
 RECORD_WORDS = r"disqu|vinyl|record|platten|dischi|discos"
@@ -95,22 +100,76 @@ def shops_from_overpass(data, lat, lon, max_shops=MAX_SHOPS):
     return kept[:max_shops]
 
 
-def find_shops(lat, lon, radius_km, tries=3, max_shops=MAX_SHOPS):
-    """One Overpass query (they can take a minute; busy servers answer 429/504)."""
+class MapServersBusy(RuntimeError):
+    """Every OpenStreetMap search server was busy: worth trying again later."""
+
+
+def find_shops(lat, lon, radius_km, max_shops=MAX_SHOPS):
+    """One Overpass query (they can take a minute; busy servers answer 429/50x).
+    Tries each server, then waits and goes round again."""
     q = overpass_query(lat, lon, radius_km)
-    for attempt in range(tries):
-        try:
-            r = watcher.session.post(OVERPASS, data={"data": q}, timeout=(10, 150))
-            if r.status_code not in (429, 502, 503, 504):
-                r.raise_for_status()
-                return shops_from_overpass(r.json(), lat, lon, max_shops)
-            why = f"busy ({r.status_code})"
-        except requests.Timeout:
-            why = "slow to answer"
-        if attempt < tries - 1:
-            log(f"  OpenStreetMap search is {why}; trying again in {30 * (attempt + 1)}s...")
-            time.sleep(30 * (attempt + 1))
-    raise RuntimeError("the OpenStreetMap search server is busy; try again later")
+    for wait in OVERPASS_WAITS:
+        if wait:
+            log(f"  All OpenStreetMap search servers are busy; trying again in {wait}s...")
+            sleep(wait)
+        for url in OVERPASS_SERVERS:
+            host = urlparse(url).netloc
+            try:
+                r = watcher.session.post(url, data={"data": q}, timeout=(10, 180))
+                if r.status_code not in (429, 502, 503, 504):
+                    r.raise_for_status()
+                    return shops_from_overpass(r.json(), lat, lon, max_shops)
+                log(f"  {host} is busy ({r.status_code}).")
+            except (requests.Timeout, requests.ConnectionError) as e:
+                log(f"  {host} didn't answer ({type(e).__name__}).")
+            except ValueError:
+                log(f"  {host} sent something unreadable.")
+    log("  Trying OpenStreetMap's address search (Nominatim) instead...")
+    try:
+        return shops_from_nominatim(lat, lon, radius_km, max_shops)
+    except Exception as e:
+        log(f"  Nominatim didn't work either ({e}).")
+    raise MapServersBusy("OpenStreetMap's search servers were busy")
+
+
+NOMINATIM_SEARCH = "https://nominatim.openstreetmap.org/search"
+
+
+def _nominatim_box(lat, lon, dlat, dlon):
+    """Music shops in one box (at most 40: Nominatim's limit). One request, 1 per second."""
+    sleep(1.1)
+    r = watcher.session.get(NOMINATIM_SEARCH, timeout=(10, 30), params={
+        "q": "music shop", "format": "jsonv2", "bounded": 1, "limit": 40, "extratags": 1, "addressdetails": 1,
+        "viewbox": f"{lon - dlon:.5f},{lat + dlat:.5f},{lon + dlon:.5f},{lat - dlat:.5f}"})
+    r.raise_for_status()
+    return r.json()
+
+
+def shops_from_nominatim(lat, lon, radius_km, max_shops=MAX_SHOPS):
+    """Fallback when Overpass is down: Nominatim's "music shop" search over the
+    area's square, and over its four quarters if the square hit the 40 limit."""
+    import math
+    dlat = radius_km / 111.0
+    dlon = radius_km / (111.0 * max(0.2, math.cos(math.radians(lat))))
+    found = _nominatim_box(lat, lon, dlat, dlon)
+    if len(found) >= 40:
+        for sy in (-0.5, 0.5):
+            for sx in (-0.5, 0.5):
+                found += _nominatim_box(lat + sy * dlat, lon + sx * dlon, dlat / 2, dlon / 2)
+    elements = []
+    for x in found:
+        if x.get("category") != "shop":
+            continue
+        a, t = x.get("address") or {}, x.get("extratags") or {}
+        elements.append({"lat": float(x["lat"]), "lon": float(x["lon"]), "tags": {
+            "shop": x.get("type"), "name": x.get("name") or "",
+            "website": t.get("website") or t.get("contact:website"),
+            "addr:housenumber": a.get("house_number"), "addr:street": a.get("road"),
+            "addr:postcode": a.get("postcode"),
+            "addr:city": a.get("city") or a.get("town") or a.get("village") or a.get("municipality"),
+            "addr:country": (a.get("country_code") or "").upper()}})
+    shops = shops_from_overpass({"elements": elements}, lat, lon, max_shops * 3)
+    return [s for s in shops if s["distance"] <= radius_km][:max_shops]
 
 
 # --------------------------------------------------------------------------
@@ -345,6 +404,14 @@ def process_requests(con, settings, cf=None, now=None):
             rec = {**rec, "status": "reading", "result": {k: res[k] for k in ("label", "found", "readable")}}
             cf.put(ns, key, rec)
             notes.append({"key": key, "record": rec, "user": rec.get("user"), **res})
+        except MapServersBusy as e:
+            tries = int(rec.get("tries", 0)) + 1
+            if tries < 3:   # keep it for the next run rather than give up
+                log(f"  !! {e}; the request will be tried again at the next run.")
+                cf.put(ns, key, {**rec, "status": "queued", "tries": tries,
+                                 "error": "OpenStreetMap was busy; trying again at the next update"})
+            else:
+                cf.put(ns, key, {**rec, "status": "failed", "error": f"{e} (3 tries)"})
         except Exception as e:
             log(f"  !! Area search failed: {e}")
             cf.put(ns, key, {**rec, "status": "failed", "error": str(e)[:200]})

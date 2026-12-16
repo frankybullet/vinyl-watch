@@ -656,7 +656,8 @@ function showAreaRequests() {
     const mins = Math.round((Date.now() - q.at) / 60000);
     const notif = typeof Notification !== "undefined" && Notification.permission === "granted";
     banner("", `${AREA_STATUS[q.status] || "Working"} in ${where}… started ${mins < 1 ? "just now" : `${mins} min ago`}, usually 15–30 min. ` +
-      (q.started === false ? "It will run with the next daily update. " : ""), true,
+      (q.started === false ? "It will run with the next daily update. " : "") +
+      (q.status === "queued" && q.error ? `(${q.error}.) ` : ""), true,
       notif ? "You'll get a notification." : el("a", { href: "#", onclick: (e) => { e.preventDefault(); showTab("options"); setSheet("full"); $("notifBox").scrollIntoView({ block: "start" }); } }, "Turn on notifications to be told when it's done."));
   }
 }
