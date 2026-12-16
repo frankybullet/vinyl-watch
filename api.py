@@ -114,6 +114,20 @@ def api_stores():
         con.close()
 
 
+@bp.get("/wantlist/<user>")
+def api_wantlist(user):
+    """The wantlist as copied (for the "other sellers on Discogs" links)."""
+    if not USERNAME.match(user):
+        return bad("not a valid Discogs username")
+    con = get_con()
+    try:
+        rows = con.execute("SELECT release_id, artist, title, thumb FROM wantlist WHERE username = ? "
+                           "ORDER BY artist, title", (user,)).fetchall()
+        return jsonify(ok=True, wants=[dict(r) for r in rows])
+    finally:
+        con.close()
+
+
 @bp.post("/wantlist/<user>/sync")
 def api_sync(user):
     if not USERNAME.match(user):
@@ -160,7 +174,7 @@ def _nominatim(q):
             time.sleep(wait)
         _geo_last[0] = time.monotonic()
         r = watcher.session.get(NOMINATIM, timeout=(5, 15), params={
-            "q": q, "format": "json", "limit": 5, "countrycodes": "ca",
+            "q": q, "format": "json", "limit": 5,          # Montreal first, anywhere allowed
             "viewbox": "-74.1,45.75,-73.3,45.35", "bounded": 0})
     r.raise_for_status()
     return [{"name": x.get("display_name", ""), "lat": float(x["lat"]), "lon": float(x["lon"])}

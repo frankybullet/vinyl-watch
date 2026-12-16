@@ -30,6 +30,7 @@ from the stores. Adding users must not add requests to stores.
 | `crawler.py` | Central crawler: crawls each due store into the database (`crawl`, `crawl_store`). Shopify feed refused → sitemap fallback that checks only products matching someone's wantlist, capped per crawl. No search-box fallback (it scales with users). |
 | `matcher.py` | Matches wantlists against in-stock items, database only (word index + `watcher.match_item`). `sync_wantlist` copies a wantlist from Discogs. |
 | `search.py` | Area search: centre + radius and/or bbox; sorted by distance, match kind, price. |
+| `areas.py`, `functions/api/areas.js` | "Find record stores here" in the app. The function checks the access code (`AREA_CODE` Pages secret), queues the request in KV (`area:<id>`, max 6/day) and starts `crawl.yml` (fine-grained `GITHUB_TOKEN` Pages secret). The run (`process_requests`) lists the area's record shops on OpenStreetMap (Overpass), probes each website once (Discogs link, Shopify, WooCommerce; else guesses a Discogs seller name, kept only if it ships from the area's country with ≥20 listings and a matching location), adds them with `origin='found'`; they're crawled while an area covers them (`area_active_days`), then disabled (`retire_expired`). Hand-listed stores (`origin='yaml'`) are never touched by this. `vinyl.py discover` / `probe` do it by hand. |
 | `api.py` | Flask blueprint at `/api/v2` (search, stores, wantlist sync), registered in `app.py`. |
 | `vinyl.py` | Command line: seed, crawl, sync, match, search, status, export, daily. |
 | `publish.py` | The daily routine (`daily`: sync users → crawl → match → owner alerts via ntfy/email → export) and the static site export (`export_site`). |
@@ -39,7 +40,7 @@ from the stores. Adding users must not add requests to stores.
 | `app.py` + `web/index.html` | Old local Flask UI on http://localhost:5050 (reads stores directly). |
 | `web/map.html` | Map page at http://localhost:5050/map (Leaflet + OSM tiles, no build step). Reads only `/api/v2`. Bottom sheet on phones, side panel ≥900px. Store text is inserted with textContent only (never innerHTML) and links must be http(s). |
 | `db.py` | SQLite database: schema (with upgrades via `PRAGMA user_version`), store seeding, crawl schedule (`is_due`), catalogue saving (full vs partial crawls), wantlist, matches. |
-| `stores.yaml` | Store list with slug, address, lat/lon: the hand-edited **seed file** for the store registry (re-seeded on every `vinyl.py` command). Stores with `type: none` have no readable online stock: never crawled, never searched, shown as grey "visit in person" pins only. Crawl settings at the bottom. |
+| `stores.yaml` | Store list with slug, address, lat/lon: the hand-edited **seed file** for the store registry (re-seeded on every `vinyl.py` command). Stores may carry `currency` (Shopify feeds don't say; default CAD). Stores with `type: none` have no readable online stock: never crawled, never searched, shown as grey "visit in person" pins only. Crawl settings at the bottom. |
 | `tests/` | `test_matching.py` (regression cases for false matches; must keep passing), `test_db.py`, `test_crawler.py` (fake websites in `fakes.py`, no network), `test_matcher.py`, `test_search.py` (incl. API). |
 | `phase0/` | One-off probe of which store endpoints answer from a cloud IP. |
 | `.github/workflows/crawl.yml` | **Daily crawl** (09:00 UTC): restores the database from the `database` release, runs `vinyl.py daily site`, saves the database back, deploys `site/` to Cloudflare Pages (project `vinyl-watch`). |
@@ -79,13 +80,19 @@ without asking, but list every one added in the reply.
 
 ## Hosting (option A, chosen 2026-12-15)
 
-Static site on Cloudflare Pages, built by the daily GitHub Actions run; no
-server. The repo is private (so no free GitHub Pages); Actions budget is 2,000
-min/month and a crawl takes ~35 min, so keep it to one crawl a day. Repository
-secrets: `DISCOGS_TOKEN`, `DISCOGS_USERNAME`, `CLOUDFLARE_API_TOKEN`,
-`CLOUDFLARE_ACCOUNT_ID`, `VAPID_PRIVATE_KEY` (app notifications); optional `NTFY_TOPIC`, `SMTP_*`, `EMAIL_TO`. The local
-app (`/map`) and the static site share `web/map.html`: it uses
-`data/site.json` if present (static mode), else `/api/v2`.
+Static site on Cloudflare Pages, built by the GitHub Actions run (daily at 09:00
+UTC, and on demand when someone asks for a new area); no server. The repo is
+public (since 2026-12-16), so Actions minutes are free and unlimited; each run
+still stops starting crawls after `crawl_budget_minutes` (job timeout 330).
+Nothing private may ever be committed: secrets live only in GitHub secrets.
+Repository secrets: `DISCOGS_TOKEN`, `DISCOGS_USERNAME`, `CLOUDFLARE_API_TOKEN`,
+`CLOUDFLARE_ACCOUNT_ID`, `VAPID_PRIVATE_KEY` (app notifications),
+`AREA_ACCESS_CODE` and `AREA_GITHUB_TOKEN` (area search; the workflow copies
+them to the Pages secrets `AREA_CODE` / `GITHUB_TOKEN`); optional `NTFY_TOPIC`,
+`SMTP_*`, `EMAIL_TO`. The local app (`/map`) and the static site share
+`web/map.html`: it uses `data/site.json` if present (static mode), else `/api/v2`.
+The page also links to Discogs' own marketplace filtered by the country a
+seller ships from ("Other sellers on Discogs in …"): Discogs has no city data.
 
 ## Running things
 

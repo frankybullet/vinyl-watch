@@ -196,3 +196,18 @@ public), commit, push, and run the workflow (or wait for the next morning).
 After that, each morning's run sends a notification when new records from your
 wantlist are in stock. Turn it off in the same place in Options, or in the
 iPhone's Settings → Notifications → Vinyl Watch.
+
+**Find record stores in a new place (e.g. when travelling)**
+
+One-time setup:
+1. Make up an access code (any phrase) and add it as the GitHub secret
+   `AREA_ACCESS_CODE`.
+2. Create a fine-grained GitHub token that may only run this repository's
+   workflows (Repository access: only vinyl-watch; Permissions → Actions: Read
+   and write) and add it as the GitHub secret `AREA_GITHUB_TOKEN`.
+3. Run the workflow once (Actions → Daily crawl → Run workflow).
+
+Then, in the app: move the map to the place, **Options → Find record stores in
+this map area**, type the code. About 15–30 minutes later the new stores are on
+the map (and you get a notification if they're on). An area is watched for 30
+days after the last request.

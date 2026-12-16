@@ -10,7 +10,10 @@ on:
     # 9:00 UTC = 4:00 in Montreal in winter (5:00 in summer), so it's fresh by morning.
     # GitHub may start scheduled runs a little late.
     - cron: "0 9 * * *"
-  workflow_dispatch:      # "Run workflow" button, e.g. after adding a friend to users.yaml
+  # "Run workflow" button (e.g. after adding a friend to users.yaml); also started by
+  # "Find record stores here" in the app (functions/api/areas.js), so a new area doesn't
+  # wait for the morning. Each run does whatever is due: area requests, then stores.
+  workflow_dispatch:
     inputs:
       test_push:
         description: "Also send a test notification to every phone that turned notifications on"
@@ -27,7 +30,7 @@ concurrency:
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330     # the crawl stops itself earlier (crawl_budget_minutes in stores.yaml)
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -58,6 +61,9 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           BROWSER_MODE: ${{ vars.BROWSER_MODE }}
+          # to read the "Find record stores here" requests waiting on Cloudflare
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python vinyl.py daily site
 
       - name: Save the database for the next run
@@ -76,6 +82,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AREA_ACCESS_CODE: ${{ secrets.AREA_ACCESS_CODE }}
+          AREA_GITHUB_TOKEN: ${{ secrets.AREA_GITHUB_TOKEN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "Cloudflare secrets aren't set up yet, so the map isn't published this time."
@@ -84,6 +92,14 @@ jobs:
           # wrangler.toml: the site folder, plus the store for notification subscriptions
           python vinyl.py push-setup
           npx --yes wrangler@4 pages project create vinyl-watch --production-branch=main 2> /dev/null || true
+          # "Find record stores here": the access code typed in the app, and the token that
+          # lets the site start this workflow, kept as Cloudflare secrets of the site.
+          if [ -n "$AREA_ACCESS_CODE" ]; then
+            f="$RUNNER_TEMP/area-secrets.json"
+            python -c 'import json, os; print(json.dumps({k: v for k, v in {"AREA_CODE": os.environ["AREA_ACCESS_CODE"].strip(), "GITHUB_TOKEN": os.environ.get("AREA_GITHUB_TOKEN", "").strip()}.items() if v}))' > "$f"
+            npx --yes wrangler@4 pages secret bulk "$f" --project-name=vinyl-watch > /dev/null && echo "Area search secrets set."
+            rm -f "$f"
+          fi
           npx --yes wrangler@4 pages deploy --branch=main --commit-dirty=true
 
       - name: Send app notifications

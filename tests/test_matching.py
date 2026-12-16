@@ -26,6 +26,11 @@ CASES = [
     ("Ratatat", "Ratatat", "Ratatat - LP 3 Ratatat", False, "numbered album of a self-titled artist (Le Noise)"),
     ("Ratatat", "Ratatat", "Ratatat - Ratatat (2 LP) Ratatat", True, "self-titled with a format count"),
     ("Weezer", "Weezer", "Weezer - Weezer Vol. 2", False, "numbered album"),
+    ("Sufjan Stevens", "Carrie & Lowell", "SUFJAN STEVENS – carrie and lowell live ROCK-INDIE", False,
+     "live album of the wanted one (Music Fear Satan)"),
+    ("Sufjan Stevens", "Carrie & Lowell", "SUFJAN STEVENS – carrie and lowell – VINYL LP", True, "the studio album"),
+    ("Peter Frampton", "Frampton Comes Alive!", "Peter Frampton - Frampton Comes Alive! (2LP)", True, "'alive' is not 'live'"),
+    ("Talking Heads", "Live In Rome", "Talking Heads - Live In Rome", True, "'live' is part of the wanted title"),
 ]
 
 # (listing format/media text, is it vinyl?, why). Applied to wants that are vinyl.

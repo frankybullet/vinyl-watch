@@ -1,0 +1,322 @@
+"""Area search ("Find record stores here"): areas.py and functions/api/areas.js. No network.
+Run: python -m pytest tests"""
+import json, os, shutil, subprocess, sys, tomllib
+from datetime import datetime, timedelta, timezone
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import pytest
+
+import areas
+import db
+import push
+import watcher
+from fakes import FakeResponse, FakeWeb
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NODE = shutil.which("node")
+PARIS = (48.8606, 2.3708)
+T0 = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
+
+OVERPASS = {"elements": [
+    {"type": "node", "lat": 48.8611, "lon": 2.3702,
+     "tags": {"shop": "music", "name": "Betino's Record Shop", "website": "http://www.betinos.com/",
+              "addr:housenumber": "32", "addr:street": "Rue Saint-Sébastien", "addr:postcode": "75011",
+              "addr:city": "Paris", "addr:country": "FR"}},
+    {"type": "way", "center": {"lat": 48.86111, "lon": 2.37021},       # same shop, drawn as a building
+     "tags": {"shop": "music", "name": "Betino's Record Shop"}},
+    {"type": "node", "lat": 48.8650, "lon": 2.3800, "tags": {"shop": "music", "name": "Blazing",
+                                                             "website": "https://blazingmusicshop.com"}},
+    {"type": "node", "lat": 48.8600, "lon": 2.3700, "tags": {"shop": "music"}},   # no name: skipped
+]}
+
+
+def test_overpass_parsing_dedupes_and_sorts():
+    shops = areas.shops_from_overpass(OVERPASS, *PARIS)
+    assert [s["name"] for s in shops] == ["Betino's Record Shop", "Blazing"]
+    b = shops[0]
+    assert b["address"] == "32 Rue Saint-Sébastien, 75011 Paris" and b["country"] == "FR"
+    assert b["website"] == "http://www.betinos.com/"
+    assert "around:1500,48.86060,2.37080" in areas.overpass_query(*PARIS, 1.5)
+
+
+@pytest.fixture
+def web(monkeypatch):
+    w = FakeWeb({})
+    monkeypatch.setattr(watcher, "polite_get", w.get)
+    monkeypatch.setattr(watcher, "log", lambda m: None)
+    monkeypatch.setattr(areas, "log", lambda m: None)
+    return w
+
+
+def test_probe_shopify_with_its_currency(web):
+    web.routes.update({
+        "https://shop.example/": FakeResponse(200, text='<script src="//cdn.shopify.com/x.js"></script>'),
+        "https://shop.example/products.json?limit=1": {"products": [{"id": 1}]},
+        "https://shop.example/cart.js": {"currency": "EUR"},
+    })
+    p = areas.probe("shop.example/about")
+    assert (p["type"], p["url"], p["currency"]) == ("shopify", "https://shop.example", "EUR")
+
+
+def test_probe_woocommerce(web):
+    web.routes.update({
+        "https://woo.example/": FakeResponse(200, text="<link href='/wp-content/plugins/woocommerce/x.css'>"),
+        f"https://woo.example{watcher.WOO_API}?per_page=1": [{"id": 3}],
+    })
+    assert areas.probe("https://woo.example")["type"] == "woocommerce"
+
+
+def test_probe_discogs_link_needs_listings(web, monkeypatch):
+    web.routes["https://d.example/"] = FakeResponse(200, text='<a href="https://www.discogs.com/fr/seller/EmptyShop/profile">'
+                                                              '<a href="https://www.discogs.com/seller/RealShop/profile">')
+    counts = {"EmptyShop": 0, "RealShop": 1234}
+    monkeypatch.setattr(watcher, "discogs_get", lambda path, params=None: {"pagination": {"items": counts[path.split("/")[2]]}})
+    p = areas.probe("https://d.example")
+    assert (p["type"], p["seller"]) == ("discogs", "RealShop")
+
+
+def test_probe_social_pages_and_bad_urls_are_pins(web):
+    assert areas.probe("https://www.facebook.com/shop")["type"] == "none"
+    assert areas.probe(None)["type"] == "none"
+    assert areas.probe("javascript:alert(1)")["type"] == "none"
+    assert web.calls == []                    # nothing was fetched for those
+
+
+def test_probe_unreadable_site(web):
+    web.routes["https://plain.example/"] = FakeResponse(200, text="<html>Drupal</html>")
+    assert areas.probe("https://plain.example")["type"] == "none"
+
+
+def fake_discogs(users, ships_from):
+    def get(path, params=None):
+        name = path.split("/")[2].lower()
+        if name not in users:
+            raise RuntimeError("404")
+        if path.endswith("/inventory"):
+            return {"listings": [{"ships_from": ships_from.get(name)}]}
+        return users[name]
+    return get
+
+
+def test_guess_discogs_seller_precision(monkeypatch):
+    monkeypatch.setattr(watcher, "discogs_get", fake_discogs({
+        "betinosrecordshop": {"username": "BetinosRecordShop", "location": "", "num_for_sale": 868},
+        "listenrecords": {"username": "listenrecords", "location": "Glasgow, Scotland", "num_for_sale": 194},
+        "tinyshop": {"username": "tinyshop", "location": "Paris", "num_for_sale": 3},
+        "farawayrecords": {"username": "farawayrecords", "location": "", "num_for_sale": 500},
+    }, {"betinosrecordshop": "France", "farawayrecords": "Germany"}))
+    assert areas.guess_discogs_seller("Betino's Record Shop", "Paris", "France")["seller"] == "BetinosRecordShop"
+    assert areas.guess_discogs_seller("Listen! Records", "Paris", "France") is None     # Glasgow
+    assert areas.guess_discogs_seller("Tiny Shop", "Paris", "France") is None           # 3 listings
+    assert areas.guess_discogs_seller("Faraway Records", "Paris", "France") is None     # ships from Germany
+    assert areas.guess_discogs_seller("Betino's Record Shop", "Paris", None) is None    # country unknown
+
+
+def test_same_store():
+    st = {"name": "Aux 33 Tours", "lat": 45.53071, "lon": -73.57696, "url": "https://aux33tours.com"}
+    shop = {"name": "Aux 33 tours", "lat": 45.5308, "lon": -73.5771, "website": None}
+    assert areas.same_store(shop, st)
+    assert areas.same_store({"name": "Other", "lat": 45.535, "lon": -73.57, "website": "https://www.aux33tours.com/x"}, st)
+    assert not areas.same_store({"name": "Freeson Rock", "lat": 45.53129, "lon": -73.5763, "website": None}, st)
+
+
+def discover_setup(monkeypatch, shops):
+    monkeypatch.setattr(areas, "find_shops", lambda lat, lon, r: [dict(s) for s in shops])
+    monkeypatch.setattr(areas, "area_country", lambda lat, lon: "France")
+    monkeypatch.setattr(areas, "log", lambda m: None)
+    kinds = {"https://blazingmusicshop.com": {"type": "shopify", "url": "https://blazingmusicshop.com",
+                                              "seller": None, "currency": "EUR", "how": "Shopify shop"}}
+    monkeypatch.setattr(areas, "probe", lambda url: kinds.get(url, {"type": "none", "url": url, "seller": None,
+                                                                    "currency": None, "how": "nothing"}))
+    monkeypatch.setattr(areas, "guess_discogs_seller",
+                        lambda name, city, country: {"seller": "BetinosRecordShop", "count": 868} if "Betino" in name else None)
+
+
+def test_discover_adds_new_shops_once(monkeypatch):
+    con = db.connect(":memory:")
+    shops = areas.shops_from_overpass(OVERPASS, *PARIS)
+    discover_setup(monkeypatch, shops)
+    res = areas.discover(con, *PARIS, 1.5, {"area_active_days": 30}, area_id="a" * 16, requested_by="me", now=T0)
+    assert (res["label"], res["found"], res["readable"]) == ("Paris", 2, 2)
+    b = db.get_store(con, "betino-s-record-shop")
+    assert (b["type"], b["seller"], b["origin"], b["currency"], b["area_id"]) == \
+        ("discogs", "BetinosRecordShop", "found", "EUR", "a" * 16)
+    assert db.get_store(con, "blazing")["currency"] == "EUR"
+    area = con.execute("SELECT * FROM areas").fetchone()
+    assert area["active_until"].startswith("2027-01-15") and area["requested_by"] == "me"
+    again = areas.discover(con, *PARIS, 1.5, area_id="b" * 16, now=T0)       # asked again: nothing new
+    assert again["new"] == [] and again["readable"] == 2
+
+
+def test_discover_skips_hand_listed_stores(monkeypatch):
+    con = db.connect(":memory:")
+    db.upsert_store(con, "betinos", name="Betino's", type="discogs", seller="BetinosRecordShop",
+                    lat=48.8611, lon=2.3702)
+    discover_setup(monkeypatch, areas.shops_from_overpass(OVERPASS, *PARIS))
+    res = areas.discover(con, *PARIS, 1.5, now=T0)
+    assert res["new"] == ["blazing"] and res["found"] == 2
+
+
+def test_found_stores_switch_off_when_the_area_expires(monkeypatch):
+    con = db.connect(":memory:")
+    discover_setup(monkeypatch, areas.shops_from_overpass(OVERPASS, *PARIS))
+    areas.discover(con, *PARIS, 1.5, {"area_active_days": 30}, now=T0)
+    assert len(db.get_stores(con)) == 2
+    assert areas.retire_expired(con, T0 + timedelta(days=31)) == 0
+    assert db.get_stores(con) == []                      # not crawled, searched or shown any more
+    areas.discover(con, *PARIS, 1.5, {"area_active_days": 30}, now=T0 + timedelta(days=40))
+    assert len(db.get_stores(con)) == 2                  # asked again: back on
+
+
+def test_seeding_leaves_found_stores_alone(tmp_path, monkeypatch):
+    con = db.connect(":memory:")
+    discover_setup(monkeypatch, areas.shops_from_overpass(OVERPASS, *PARIS))
+    areas.discover(con, *PARIS, 1.5, now=T0)
+    f = tmp_path / "stores.yaml"
+    f.write_text("stores:\n  - name: Hand\n    type: none\n    lat: 45.5\n    lon: -73.6\n")
+    db.seed_stores(con, f)
+    assert {s["slug"] for s in db.get_stores(con)} == {"hand", "betino-s-record-shop", "blazing"}
+
+
+def test_euro_prices():
+    assert watcher.format_price({"price_cents": 2550, "currency": "EUR"}) == "25.50 €"
+    assert watcher.format_price({"price_cents": 2550, "currency": "CAD"}) == "25.50 $"
+    assert watcher.format_price({"price_cents": 2550, "currency": "USD"}) == "25.50 USD"
+
+
+def test_shopify_feed_uses_the_store_currency(monkeypatch):
+    from fakes import shopify_product
+    monkeypatch.setattr(watcher, "shopify_products", lambda url, coll, pages: [shopify_product(1, "Air - Moon Safari")])
+    items, _ = watcher.read_shopify_feed({"url": "https://x.example", "currency": "EUR"}, {})
+    assert items[0]["currency"] == "EUR"
+    items, _ = watcher.read_shopify_feed({"url": "https://x.example"}, {})
+    assert items[0]["currency"] == "CAD"
+
+
+class FakeCF:
+    def __init__(self, entries):
+        self.kv, self.writes = dict(entries), []
+
+    def ok(self):
+        return True
+
+    def namespace(self, create=True):
+        return "ns"
+
+    def entries(self, ns, prefix):
+        return [(k, v) for k, v in self.kv.items() if k.startswith(prefix)]
+
+    def subscriptions(self, ns):
+        return self.entries(ns, "sub:")
+
+    def put(self, ns, key, value, ttl_days=60):
+        self.kv[key] = value
+        self.writes.append((key, value["status"]))
+
+    def delete(self, ns, key):
+        self.kv.pop(key)
+
+
+def test_requests_from_the_app(monkeypatch):
+    con = db.connect(":memory:")
+    discover_setup(monkeypatch, areas.shops_from_overpass(OVERPASS, *PARIS))
+    req = {"id": "c" * 16, "lat": PARIS[0], "lon": PARIS[1], "radius_km": 1.5, "user": "me", "status": "queued"}
+    cf = FakeCF({"area:" + "c" * 16: req, "area:old": {**req, "status": "done"},
+                 "area:bad": {**req, "id": "d" * 16, "lat": "nowhere"},
+                 "sub:1": {"user": "me", "subscription": {"endpoint": "e"}}})
+    notes = areas.process_requests(con, {}, cf, now=T0)
+    assert [n["id"] for n in notes] == ["c" * 16]
+    assert ("area:" + "c" * 16, "searching") in cf.writes and cf.kv["area:" + "c" * 16]["status"] == "reading"
+    assert cf.kv["area:bad"]["status"] == "failed" and cf.kv["area:old"]["status"] == "done"
+    notes[0]["in_stock"] = 4
+    sent = []
+    monkeypatch.setattr(push, "log", lambda m: None)
+    areas.finish_requests(json.loads(json.dumps(notes)), cf, "ns", lambda sub, msg: sent.append(msg))
+    assert cf.kv["area:" + "c" * 16]["status"] == "done"
+    assert cf.kv["area:" + "c" * 16]["result"] == {"label": "Paris", "found": 2, "readable": 2, "in_stock": 4}
+    assert sent[0]["title"] == "Paris: 2 record stores found"
+    assert "4 of your wantlist records in stock" in sent[0]["body"]
+    assert sent[0]["url"] == "./#@48.86060,2.37080,1.5"
+
+
+def test_no_cloudflare_no_requests():
+    class Off:
+        def ok(self):
+            return False
+    assert areas.process_requests(db.connect(":memory:"), {}, Off()) == []
+
+
+def test_upgrade_from_schema_2(tmp_path):
+    import sqlite3
+    path = tmp_path / "v2.db"
+    con = sqlite3.connect(path)
+    con.executescript("""CREATE TABLE stores (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+        type TEXT NOT NULL, url TEXT, seller TEXT, collections TEXT, address TEXT, lat REAL, lon REAL,
+        enabled INTEGER NOT NULL DEFAULT 1, crawl_every_hours REAL NOT NULL DEFAULT 24, notes TEXT);
+        INSERT INTO stores (slug, name, type) VALUES ('old', 'Old', 'shopify');
+        PRAGMA user_version = 2;""")
+    con.close()
+    con = db.connect(path)
+    s = db.get_store(con, "old")
+    assert s["origin"] == "yaml" and s["currency"] is None and s["area_id"] is None
+    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+
+
+def test_wrangler_toml_has_the_repo(tmp_path):
+    f = tmp_path / "wrangler.toml"
+    push.write_wrangler_toml("ns1", f, repo="someone/vinyl-watch")
+    t = tomllib.loads(f.read_text())
+    assert t["vars"] == {"GITHUB_REPO": "someone/vinyl-watch"} and t["kv_namespaces"][0]["id"] == "ns1"
+    push.write_wrangler_toml("ns1", f, repo='bad"repo')
+    assert "vars" not in tomllib.loads(f.read_text())
+
+
+AREAS_TEST = r"""
+const mod = await import(process.argv[2]);
+const kv = new Map();
+const dispatched = [];
+globalThis.fetch = async (url, opts) => { dispatched.push([url, JSON.parse(opts.body), opts.headers.Authorization]); return new Response(null, { status: 204 }); };
+const env = { AREA_CODE: "open sesame", GITHUB_TOKEN: "tok", GITHUB_REPO: "me/vinyl-watch",
+              SUBS: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => kv.set(k, v) } };
+const post = async (b) => { const r = await mod.onRequestPost({ request: new Request("https://x.dev/api/areas",
+  { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }), env });
+  return [r.status, await r.json()]; };
+const good = { code: "open sesame", lat: 48.86, lon: 2.37, radius_km: 3, user: "me" };
+const out = {};
+out.wrongCode = (await post({ ...good, code: "nope" }))[0];
+out.tooBig = (await post({ ...good, radius_km: 80 }))[0];
+out.badPlace = (await post({ ...good, lat: "x" }))[0];
+out.badUser = (await post({ ...good, user: "<me>" }))[0];
+const [st, body] = await post({ ...good, label: "Paris <b>11</b>" });
+out.ok = [st, body.started, /^[a-f0-9]{16}$/.test(body.id)];
+const rec = JSON.parse(kv.get("area:" + body.id));
+out.rec = [rec.status, rec.user, rec.radius_km, rec.label];
+out.dispatch = dispatched.map(([u, b, a]) => [u, b.ref, a]);
+for (let i = 0; i < 6; i++) await post(good);
+out.limit = (await post(good))[0];
+const get = async (q) => { const r = await mod.onRequestGet({ request: new Request("https://x.dev/api/areas?" + q), env });
+  return [r.status, await r.json()]; };
+const [gs, g] = await get("id=" + body.id);
+out.get = [gs, g.status, "lat" in g];
+out.getBad = (await get("id=../../x"))[0];
+out.notSetUp = (await mod.onRequestPost({ request: new Request("https://x.dev/api/areas", { method: "POST", body: "{}" }), env: { SUBS: env.SUBS } })).status;
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_areas_function(tmp_path):
+    mod = tmp_path / "areas.mjs"
+    shutil.copy(os.path.join(ROOT, "functions", "api", "areas.js"), mod)
+    t = tmp_path / "t.mjs"
+    t.write_text(AREAS_TEST)
+    out = json.loads(subprocess.run([NODE, str(t), mod.as_uri()], capture_output=True, text=True, check=True).stdout)
+    assert out["wrongCode"] == 403 and out["tooBig"] == 400 and out["badPlace"] == 400 and out["badUser"] == 400
+    assert out["ok"] == [200, True, True]
+    assert out["rec"] == ["queued", "me", 3, "Paris b11/b"]
+    assert out["dispatch"] == [["https://api.github.com/repos/me/vinyl-watch/actions/workflows/crawl.yml/dispatches",
+                                "main", "Bearer tok"]]
+    assert out["limit"] == 429
+    assert out["get"] == [200, "queued", False]          # status only, not the place
+    assert out["getBad"] == 400 and out["notSetUp"] == 503

@@ -1,4 +1,4 @@
-# Montreal record stores to watch.
+# Record stores to watch: Montreal first, plus the rest of Quebec, Paris and Rouen.
 #
 # type: discogs  -> store sells on the Discogs Marketplace (exact pressing match by release ID)
 # type: shopify  -> store's own web shop on Shopify (matched by artist + title text)
@@ -188,11 +188,508 @@ stores:
     lon: -73.58537
     url: https://www.soundcentralstore.com/
 
+  # ======== Outside Montreal (added 2026-12-16; found with vinyl.py discover, then reviewed) ========
+
+  # ---- Paris and suburbs: online stock ----
+  - name: "Balades Sonores"
+    slug: balades-sonores
+    type: discogs
+    seller: "balades_sonores"
+    address: "8 Rue Pierre Picard, 75018 Paris"
+    lat: 48.88476
+    lon: 2.34634
+  - name: "Bar Italia Records"
+    slug: bar-italia-records
+    type: discogs
+    seller: "baritaliarecords"
+    address: "Avenue du Père Lachaise, 75020 Paris"
+    lat: 48.86402
+    lon: 2.3975
+  - name: "Betino's Record Shop"
+    slug: betino-s-record-shop
+    type: discogs
+    seller: "BetinosRecordShop"
+    address: "32 Rue Saint-Sébastien, 75011 Paris"
+    lat: 48.86134
+    lon: 2.37024
+  - name: "Blazing"
+    slug: blazing
+    type: shopify
+    url: "https://blazingmusicshop.com"
+    currency: EUR
+    address: "Cité Popincourt, 75011 Paris"
+    lat: 48.86204
+    lon: 2.37423
+  - name: "Comets (café-disquaire)"
+    slug: comets
+    type: shopify
+    url: "https://cafecomets.fr"
+    currency: EUR
+    address: "38 Rue Léon Frot, 75011 Paris"
+    lat: 48.85543
+    lon: 2.38696
+  - name: "Discophenia"
+    slug: discophenia
+    type: discogs
+    seller: "discophenia"
+    address: "56 Grande Rue, 91260 Juvisy-sur-Orge"
+    lat: 48.69012
+    lon: 2.3755
+  - name: "Dizonord"
+    slug: dizonord
+    type: discogs
+    seller: "dizonord.fr"
+    address: "9 Rue André Messager, 75018 Paris"
+    lat: 48.89516
+    lon: 2.34178
+  - name: "Ground Zero / Nationale 7 Records"
+    slug: ground-zero-nationale-7-records
+    type: woocommerce
+    url: "https://groundzero.fr"
+    address: "16 Rue d'Abbeville, 75009 Paris"
+    lat: 48.87931
+    lon: 2.34952
+  - name: "HARK Records"
+    slug: hark-records
+    type: shopify
+    url: "https://hark.paris"
+    currency: EUR
+    address: "76 Rue Léon Frot, 75011"
+    lat: 48.85737
+    lon: 2.38502
+  - name: "Kanaga Records"
+    slug: kanaga-records
+    type: discogs
+    seller: "KanagaRecords"
+    address: "30 Rue de l'Ourcq, 75019 Paris"
+    lat: 48.89092
+    lon: 2.38194
+  - name: "La Dame Blanche"
+    slug: la-dame-blanche
+    type: discogs
+    seller: "LADAMEBLANCHE"
+    address: "Rue de la Montagne Sainte-Geneviève, 75005 Paris"
+    lat: 48.84698
+    lon: 2.34811
+  - name: "La Spirale"
+    slug: la-spirale
+    type: discogs
+    seller: "laspirale"
+    address: "Rue Tholozé, 75018 Paris"
+    lat: 48.88643
+    lon: 2.33539
+  - name: "Lucky Records"
+    slug: lucky-records
+    type: shopify
+    url: "https://www.lucky-records.com"
+    currency: EUR
+    address: "66 Rue de la Verrerie, 75004 Paris"
+    lat: 48.85859
+    lon: 2.35146
+  - name: "Miniwax"
+    slug: miniwax
+    type: shopify
+    url: "https://miniwax.club"
+    currency: EUR
+    address: "11 Avenue de la République, 75011 Paris"
+    lat: 48.86666
+    lon: 2.36812
+  - name: "Music Fear Satan"
+    slug: music-fear-satan
+    type: woocommerce
+    url: "http://musicfearsatan.com"
+    address: "4 bis Rue Richard Lenoir, 75011 Paris"
+    lat: 48.8544
+    lon: 2.38259
+  - name: "Souffle Continu"
+    slug: souffle-continu
+    type: discogs
+    seller: "soufflecontinu"
+    address: "20-22 Rue Gerbier, 75011 Paris"
+    lat: 48.8589
+    lon: 2.38619
+  - name: "Soul Ableta"
+    slug: soul-ableta
+    type: discogs
+    seller: "soulabletarecords"
+    address: "47 Rue Marcadet, 75018"
+    lat: 48.89051
+    lon: 2.35083
+  - name: "Toolbox Records"
+    slug: toolbox-records
+    type: discogs
+    seller: "Toolboxrecords"
+    address: "30 Rue Saint-Ambroise, 75011 Paris"
+    lat: 48.86286
+    lon: 2.37909
+
+  # ---- Paris and suburbs: no online stock (map pins only) ----
+  - name: "A-One Records"
+    slug: a-one-records
+    type: none
+    address: "42 Rue de Montreuil, 75011 Paris"
+    lat: 48.85035
+    lon: 2.38743
+  - name: "Babaluma"
+    slug: babaluma
+    type: none
+    address: "72 bis Rue Jean-Pierre Timbaud, 75011 Paris"
+    lat: 48.86711
+    lon: 2.3755
+  - name: "Be Disc"
+    slug: be-disc
+    type: none
+    address: "6 Rue des Grands Champs, 75020 Paris"
+    lat: 48.8504
+    lon: 2.39941
+  - name: "Born Bad Records"
+    slug: born-bad-records
+    type: none
+    url: "https://www.bornbad.fr/"
+    address: "11 Rue Saint-Sabin, 75011 Paris"
+    lat: 48.85521
+    lon: 2.37188
+  - name: "Citeaux Sphère"
+    slug: citeaux-sphere
+    type: none
+    url: "https://www.citeauxsphere.fr/"
+    address: "45 Rue de Cîteaux, 75012 Paris"
+    lat: 48.84995
+    lon: 2.38114
+  - name: "Collectible vintage records"
+    slug: collectible-vintage-records
+    type: none
+    address: "Rue Gérando, 75009 Paris"
+    lat: 48.88264
+    lon: 2.34594
+  - name: "Crocodisc"
+    slug: crocodisc
+    type: none
+    url: "https://www.crocodisc.com/"
+    address: "40 Rue des Écoles, 75005 Paris"
+    lat: 48.84934
+    lon: 2.34628
+  - name: "DHV"
+    slug: dhv
+    type: none
+    url: "http://www.vinylstory.fr/"
+    address: "139 Rue de Charenton, 75012 Paris"
+    lat: 48.84521
+    lon: 2.38162
+  - name: "Gibert (disques)"
+    slug: gibert
+    type: none
+    address: "34 Boulevard Saint-Michel, 75006 Paris"
+    lat: 48.84998
+    lon: 2.34218
+  - name: "Hands and Arms"
+    slug: hands-and-arms
+    type: none
+    url: "https://www.handsandarms.com"
+    address: "72 Rue Crozatier, 75012 Paris"
+    lat: 48.85001
+    lon: 2.37936
+  - name: "Heartbeat Vinyl"
+    slug: heartbeat-vinyl
+    type: none
+    url: "http://heartbeatvinyl.com/"
+    address: "26 Rue Godefroy Cavaignac, 75011 Paris"
+    lat: 48.85547
+    lon: 2.38111
+  - name: "Jazz Museum"
+    slug: jazz-museum
+    type: none
+    address: "98 Rue du Poteau, 75018 Paris"
+    lat: 48.89554
+    lon: 2.33995
+  - name: "Le Silence de la Rue"
+    slug: le-silence-de-la-rue
+    type: none
+    address: "39 Rue Faidherbe, 75011 Paris"
+    lat: 48.85338
+    lon: 2.38249
+  - name: "Listen! Record Store"
+    slug: listen-record-store
+    type: none
+    address: "43 Rue de la Folie-Méricourt, 75011 Paris"
+    lat: 48.8637
+    lon: 2.37214
+  - name: "Long Play Records"
+    slug: long-play-records
+    type: none
+    address: "56 Rue Traversière, 75012 Paris"
+    lat: 48.84978
+    lon: 2.3753
+  - name: "Major Tom"
+    slug: major-tom
+    type: none
+    url: "https://www.instagram.com/majortom.shop/"
+    address: "81 Rue du Charolais, 75012 Paris"
+    lat: 48.84316
+    lon: 2.38172
+  - name: "Monster Melodies"
+    slug: monster-melodies
+    type: none
+    url: "https://www.monstermelodies.fr/"
+    address: "Rue des Déchargeurs, 75001 Paris"
+    lat: 48.85993
+    lon: 2.34614
+  - name: "O'CD Les Halles"
+    slug: o-cd
+    type: none
+    address: "24 Rue Pierre Lescot, 75001 Paris"
+    lat: 48.86312
+    lon: 2.34888
+  - name: "O'CD Écoles"
+    slug: o-cd-2
+    type: none
+    url: "https://www.ocd.fr/magasins/ocd-paris-ecoles/"
+    address: "26 Rue des Écoles, 75005 Paris"
+    lat: 48.84892
+    lon: 2.34784
+  - name: "O'CD Saint-Antoine"
+    slug: o-cd-3
+    type: none
+    address: "Rue du Commerce, 75015 Paris"
+    lat: 48.84663
+    lon: 2.29543
+  - name: "Paris Jazz Corner"
+    slug: paris-jazz-corner
+    type: none
+    url: "https://www.parisjazzcorner.com"
+    address: "5 Rue de Navarre, 75005 Paris"
+    lat: 48.84431
+    lon: 2.3535
+  - name: "Patate Records"
+    slug: patate-records
+    type: none
+    url: "https://www.patate-records.com/"
+    address: "57 Rue de Charonne, 75011 Paris"
+    lat: 48.85342
+    lon: 2.37897
+  - name: "Pop Music (Versailles)"
+    slug: pop-music
+    type: none
+    url: "https://popmusicversailles.wordpress.com/"
+    address: "25BIS Rue de Noailles, 78000 Versailles"
+    lat: 48.79815
+    lon: 2.13503
+  - name: "Record Shop"
+    slug: record-shop
+    type: none
+    address: "Rue du Faubourg Saint-Denis, 75010 Paris"
+    lat: 48.87482
+    lon: 2.35553
+  - name: "Record Station"
+    slug: record-station
+    type: none
+    address: "Rue des Récollets, 75010 Paris"
+    lat: 48.8745
+    lon: 2.36125
+  - name: "Rock Paradise"
+    slug: rock-paradise
+    type: none
+    address: "Rue Duranton, 75015 Paris"
+    lat: 48.83898
+    lon: 2.28799
+  - name: "Sons et images d'hier"
+    slug: sons-et-images-d-hier
+    type: none
+    address: "Rue Mariotte, 75017 Paris"
+    lat: 48.88408
+    lon: 2.32099
+  - name: "Synchrophone"
+    slug: synchrophone
+    type: none
+    url: "https://www.syncrophone.fr/"
+    address: "4 Rue des Taillandiers, 75011 Paris"
+    lat: 48.85374
+    lon: 2.37564
+  - name: "Techno Import"
+    slug: techno-import
+    type: none
+    url: "https://www.techno-import.fr/"
+    address: "16 Rue des Taillandiers, 75011 Paris"
+    lat: 48.85475
+    lon: 2.37514
+  - name: "The Mixtape"
+    slug: the-mixtape
+    type: none
+    url: "https://my.weezevent.com/last-train-rencontre-chez-les-disquaires-paris"
+    address: "32 Rue des Trois Frères, 75018 Paris"
+    lat: 48.88512
+    lon: 2.34019
+  - name: "Vintage Music Power"
+    slug: vintage-music-power
+    type: none
+    address: "Rue Saint-Maur, 75010 Paris"
+    lat: 48.87246
+    lon: 2.37121
+  - name: "Voltage"
+    slug: voltage
+    type: none
+    address: "Rue du Roi de Sicile, 75004 Paris"
+    lat: 48.85631
+    lon: 2.35776
+  - name: "Yoyaku Record Store"
+    slug: yoyaku-record-store
+    type: none
+    address: "14 Boulevard de la Chapelle, 75018"
+    lat: 48.88459
+    lon: 2.36368
+
+  # ---- Rouen (no online stock found: map pins only) ----
+  - name: "Aesthetic Circle Record Shop"
+    slug: aesthetic-circle-record-shop
+    type: none
+    address: "41 Rue des Bonnetiers, 76000 Rouen"
+    lat: 49.43976
+    lon: 1.09534
+  - name: "Planète Norma"
+    slug: planete-norma
+    type: none
+    address: "11 Rue des Bonnetiers, 76000 Rouen"
+    lat: 49.43956
+    lon: 1.0965
+  - name: "Select Records"
+    slug: select-records
+    type: none
+    url: "https://www.select-records.com"
+    address: "95 Rue de la Vicomte, 76000 Rouen"
+    lat: 49.44188
+    lon: 1.08914
+  - name: "Un Son Impur"
+    slug: un-son-impur
+    type: none
+    address: "37 Rue Beauvoisine, 76000 Rouen"
+    lat: 49.44427
+    lon: 1.09633
+
+  # ---- Quebec: online stock ----
+  - name: "Francophonies"
+    slug: francophonies
+    type: discogs
+    seller: "Francophonies"
+    address: "1860 Rue Ontario Est, H2L 1S7 Montréal"
+    lat: 45.52642
+    lon: -73.55876
+  - name: "Le Knock-Out"
+    slug: le-knock-out
+    type: discogs
+    seller: "leknockout"
+    address: "832 Rue Saint-Joseph Est, G1K 3C3 Québec"
+    lat: 46.81627
+    lon: -71.21857
+  - name: "Puce Rock"
+    slug: puce-rock
+    type: shopify
+    url: "https://www.pucerock.ca"
+    currency: CAD
+    address: "4146 Boulevard des Forges, G8Y 1V8 Trois-Rivières"
+    lat: 46.35747
+    lon: -72.58672
+  - name: "Explosive Groove"
+    slug: explosive-groove
+    type: discogs
+    seller: "ExplosiveGroove"
+    address: "1201b 1re Avenue, Québec, QC G1L 3K7"
+    lat: 46.8298
+    lon: -71.2375
+    notes: "Position approximate (1re Avenue in Limoilou)."
+
+  # ---- Quebec: no online stock (map pins only) ----
+  - name: "La Table Tournante"
+    slug: la-table-tournante
+    type: none
+    address: "639 Rue Saint-Pierre, Terrebonne, QC J6W 1C7"
+    lat: 45.69329
+    lon: -73.63195
+  - name: "CD Échange Musique"
+    slug: compact-disque-echange-musique
+    type: none
+    address: "1317 Rue Bélanger, H2G 1A2 Montréal"
+    lat: 45.54337
+    lon: -73.60642
+  - name: "Paul's Boutique"
+    slug: paul-s-boutique
+    type: none
+    address: "112 Avenue du Mont-Royal Est, H2T 1N6 Montréal"
+    lat: 45.52119
+    lon: -73.58519
+  - name: "Vinyle Verdun"
+    slug: vinyle-verdun
+    type: none
+    address: "4646 Rue Wellington, H4G 1X1 Montréal"
+    lat: 45.45796
+    lon: -73.56731
+  - name: "L'Indicatif Disquaire"
+    slug: l-indicatif-disquaire
+    type: none
+    address: "261 15e Rue, Laval, QC H7N 5C3"
+    lat: 45.55823
+    lon: -73.69669
+  - name: "CD Mélomane"
+    slug: cd-melomane
+    type: none
+    address: "Rue Saint-Jean, G1R 1N8 Québec"
+    lat: 46.80849
+    lon: -71.22406
+  - name: "Musique chez Sonny"
+    slug: musique-chez-sonny
+    type: none
+    address: "664 Rue Saint-Jean, G1R 1P8 Québec"
+    lat: 46.81052
+    lon: -71.21922
+  - name: "Sunrise Records (Québec)"
+    slug: sunrise-records
+    type: none
+    address: "Rue Métivier, G6V 7Z6 Lévis"
+    lat: 46.79637
+    lon: -71.17054
+  - name: "Sunrise Records (Québec)"
+    slug: sunrise-records-quebec
+    type: none
+    address: "2700 Boulevard Laurier, G1V 2L8 Québec"
+    lat: 46.77014
+    lon: -71.28589
+  - name: "RetroPop Culture"
+    slug: retropop-culture
+    type: none
+    address: "10 10e Avenue Sud, J1G 2R5 Sherbrooke"
+    lat: 45.40774
+    lon: -71.87246
+  - name: "Sunrise Records (Sherbrooke)"
+    slug: sunrise-records-2
+    type: none
+    address: "3050 Boulevard de Portland, J1L 1K1 Sherbrooke"
+    lat: 45.40105
+    lon: -71.95427
+  - name: "Cédé Troqué"
+    slug: cede-troque
+    type: none
+    url: "https://cedetroque.com"
+    address: "178 Boulevard Gréber, J8T 6Z6"
+    lat: 45.47168
+    lon: -75.70196
+  - name: "Sunrise Records (Gatineau)"
+    slug: sunrise-records-3
+    type: none
+    address: "Chemin de la Savane, J8T 6G3 Gatineau"
+    lat: 45.47543
+    lon: -75.69885
+
+
 settings:
   # Central crawler (vinyl.py crawl): how often each store is read, and how
   # soon to try again after a failed read. One crawl per store per slot.
   crawl_every_hours: 24
   retry_failed_hours: 6
+  # Stop starting new store crawls after this many minutes in one run; the
+  # rest wait for the next run (never-read stores first, then the oldest).
+  crawl_budget_minutes: 200
+  # "Find record stores here" in the app: stores found in an area are crawled
+  # for this many days after the last request for it, then switched off.
+  area_active_days: 30
   # Shopify stores whose product feed is refused: at most this many products
   # are checked one by one per crawl (the ones whose titles match a wantlist).
   sitemap_confirm_cap: 100

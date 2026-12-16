@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 DEFAULT_PATH = ROOT / "data" / "vinyl.db"
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 -- Store registry. Seeded from stores.yaml (slug is the stable key).
@@ -37,7 +37,25 @@ CREATE TABLE IF NOT EXISTS stores (
     lon             REAL,
     enabled         INTEGER NOT NULL DEFAULT 1,
     crawl_every_hours REAL NOT NULL DEFAULT 24,
-    notes           TEXT
+    notes           TEXT,
+    currency        TEXT,             -- prices of a Shopify shop (its feed doesn't say); NULL = CAD
+    origin          TEXT NOT NULL DEFAULT 'yaml',  -- 'yaml' (stores.yaml) or 'found' (area search)
+    area_id         TEXT              -- the area search that found it (origin = 'found')
+);
+
+-- Places someone asked to look for stores in, from the app ("Find record stores here").
+-- Stores found there are crawled while the area is active, then switched off.
+CREATE TABLE IF NOT EXISTS areas (
+    id              TEXT PRIMARY KEY,
+    label           TEXT,
+    lat             REAL NOT NULL,
+    lon             REAL NOT NULL,
+    radius_km       REAL NOT NULL,
+    requested_by    TEXT,
+    created_at      TEXT NOT NULL,
+    active_until    TEXT NOT NULL,
+    shops_found     INTEGER,
+    shops_readable  INTEGER
 );
 
 -- What each store has (or had) for sale, as of its last crawl.
@@ -140,6 +158,10 @@ def init(con):
         # Upgrades of databases made by older versions.
         if "complete" not in {r[1] for r in con.execute("PRAGMA table_info(crawls)")}:
             con.execute("ALTER TABLE crawls ADD COLUMN complete INTEGER")   # v1 -> v2
+        cols = {r[1] for r in con.execute("PRAGMA table_info(stores)")}      # v2 -> v3
+        for col, decl in (("currency", "TEXT"), ("origin", "TEXT NOT NULL DEFAULT 'yaml'"), ("area_id", "TEXT")):
+            if col not in cols:
+                con.execute(f"ALTER TABLE stores ADD COLUMN {col} {decl}")
         con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -148,7 +170,7 @@ def init(con):
 # --------------------------------------------------------------------------
 
 STORE_FIELDS = ("name", "type", "url", "seller", "collections", "address", "lat", "lon",
-                "enabled", "crawl_every_hours", "notes")
+                "enabled", "crawl_every_hours", "notes", "currency", "origin", "area_id")
 
 
 def upsert_store(con, slug, **fields):
@@ -201,9 +223,10 @@ def seed_stores(con, yaml_path=None):
                      address=st.get("address"), lat=st.get("lat"), lon=st.get("lon"),
                      enabled=st.get("enabled", True) is not False,
                      crawl_every_hours=float(st.get("crawl_every_hours", default_every)),
-                     notes=st.get("notes"))
+                     notes=st.get("notes"), currency=st.get("currency"), origin="yaml", area_id=None)
     with con:
-        for r in con.execute("SELECT slug FROM stores").fetchall():
+        # Only hand-listed stores follow the file; stores found by an area search don't.
+        for r in con.execute("SELECT slug FROM stores WHERE origin = 'yaml'").fetchall():
             if r["slug"] not in slugs:
                 con.execute("UPDATE stores SET enabled = 0 WHERE slug = ?", (r["slug"],))
     return settings, slugs

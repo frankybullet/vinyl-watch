@@ -184,8 +184,14 @@ def test_real_stores_yaml_seeds_with_map_positions():
     _, slugs = db.seed_stores(con)
     stores = db.get_stores(con)
     assert len(stores) == len(slugs) >= 12
+    quebec = lambda s: 45.0 < s["lat"] < 49.0 and -76.0 < s["lon"] < -70.0
+    france = lambda s: 48.0 < s["lat"] < 50.0 and 0.5 < s["lon"] < 3.0     # Paris region and Rouen
     for s in stores:
-        assert s["address"] and 45.3 < s["lat"] < 45.7 and -74.0 < s["lon"] < -73.3, s["slug"]
+        assert s["address"] and (quebec(s) or france(s)), s["slug"]
+        if france(s) and s["type"] == "shopify":
+            assert s["currency"] == "EUR", s["slug"]          # Shopify feeds don't say
+        if quebec(s):
+            assert s["currency"] in (None, "CAD"), s["slug"]
 
 
 def test_upgrade_from_schema_v1(tmp_path):

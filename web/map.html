@@ -61,6 +61,12 @@
   .pin.offline { min-width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 12px;
                  background: #e9e5df; color: #6d655c; border: 2px dashed #8a8177; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
   .pop-note { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .elsewhere { margin: 18px 0 8px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); font-size: 14px; }
+  .elsewhere h3 { margin: 0 0 6px; font-size: 15px; }
+  .elsewhere summary { cursor: pointer; margin-top: 8px; color: var(--muted); }
+  .elsewhere ul { margin: 8px 0 0; padding-left: 18px; }
+  .elsewhere li { margin: 3px 0; }
+  .areaReq { font-size: 13px; margin-top: 8px; }
   .me-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--me); border: 3px solid #fff;
             box-shadow: 0 0 0 6px rgba(47,111,222,.25); transform: translate(-50%, -50%); }
   .picked { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; background: var(--ink); border: 3px solid #fff;
@@ -168,6 +174,13 @@
           <button id="sync" class="btn">Load wantlist</button>
         </div>
         <div class="hint" id="syncMsg">Copies your wantlist from Discogs (public wantlists only).</div>
+      </fieldset>
+      <fieldset id="areaBox" class="hidden">
+        <legend>Find record stores in a new place</legend>
+        <div class="hint" style="font-size:13px;margin-bottom:8px">Move the map to a place (Paris, Rouen…), then tap the button. Vinyl Watch looks for record shops there on OpenStreetMap and reads the ones that sell online. It takes 15–30 minutes; you'll get a notification if they're on.</div>
+        <div class="row"><input id="areaCode" type="password" placeholder="Access code" autocomplete="off" spellcheck="false" aria-label="Access code"></div>
+        <button id="areaBtn" class="btn" style="margin-top:8px">Find record stores in this map area</button>
+        <div id="areaMsg"></div>
       </fieldset>
       <fieldset id="notifBox" class="hidden">
         <legend>Notifications</legend>
@@ -452,7 +465,9 @@ function renderResults(data) {
   $("sub").textContent = `${where()} · ${data.stores.length} store${data.stores.length === 1 ? "" : "s"} searched`;
   if (data.results.length > 500) data.results = data.results.slice(0, 500);
   if (!data.stores.length) {
-    box.append(el("div", { class: "empty" }, "No record stores in this area yet.", el("br"), "Try a bigger distance, or zoom out and tap “Search this area”."));
+    box.append(el("div", { class: "empty" }, "No record stores in this area yet.", el("br"), "Try a bigger distance, or zoom out and tap “Search this area”.",
+      state.site && state.site.area_search ? [el("br"), el("button", { class: "popbtn", onclick: () => { showTab("options"); setSheet("full"); $("areaBox").scrollIntoView({ block: "start" }); } }, "Find record stores here")] : null));
+    renderElsewhere(box, data);
     return;
   }
   if (!data.total) {
@@ -474,6 +489,133 @@ function renderResults(data) {
       recs.map(renderRec)));
   }
   if (data.total > data.results.length) box.append(el("div", { class: "empty" }, `Showing the first ${data.results.length}.`));
+  renderElsewhere(box, data);
+}
+
+// ------------------------------------------------------------- other sellers on Discogs
+// Discogs can't say which sellers are in a city, but its own marketplace can
+// filter by the country a seller ships from: link there for the area's country.
+const DISCOGS_COUNTRY = { "United States": "US", "United Kingdom": "UK" };
+const countryCache = JSON.parse(LS.getItem("vw.countries") || "{}");
+async function countryAt(lat, lon) {
+  const k = `${lat.toFixed(1)},${lon.toFixed(1)}`;
+  if (countryCache[k]) return countryCache[k];
+  const u = new URL("https://nominatim.openstreetmap.org/reverse");
+  for (const [a, v] of Object.entries({ lat: lat.toFixed(3), lon: lon.toFixed(3), zoom: 3, format: "jsonv2" })) u.searchParams.set(a, v);
+  const r = await fetch(u, { headers: { "Accept-Language": "en" } });
+  const c = r.ok ? ((await r.json()).address || {}).country : null;
+  if (c) { countryCache[k] = c; LS.setItem("vw.countries", JSON.stringify(countryCache)); }
+  return c;
+}
+async function userWants() {
+  const key = state.user.toLowerCase();
+  if (state.site) return (state.userData[key] && state.userData[key].wants) || [];
+  state.wants = state.wants || {};
+  if (!state.wants[key]) state.wants[key] = (await api(`/api/v2/wantlist/${encodeURIComponent(state.user)}`)).wants;
+  return state.wants[key];
+}
+async function renderElsewhere(box, data) {
+  const c = data.center;
+  if (!c || !state.user) return;
+  const holder = el("div", { class: "elsewhere" });
+  box.append(holder);
+  let country, wants;
+  try { [country, wants] = await Promise.all([countryAt(c.lat, c.lon), userWants()]); } catch { holder.remove(); return; }
+  if (!country || !wants.length || !holder.isConnected) { holder.remove(); return; }
+  const dc = DISCOGS_COUNTRY[country] || country;
+  const q = new URLSearchParams({ ships_from: dc }).toString();
+  const found = new Set(data.results.map((r) => r.record.release_id));
+  const rest = wants.filter((w) => !found.has(w.release_id));
+  holder.append(el("h3", {}, `Other sellers on Discogs in ${country}`),
+    el("div", { class: "hint" }, `Discogs only tells the country a seller ships from, not the city: these may be anywhere in ${country}.`),
+    el("div", { style: "margin-top:8px" }, el("a", { href: `https://www.discogs.com/sell/mywants?${q}`, target: "_blank", rel: "noopener" },
+      `Your whole wantlist for sale from ${country} ↗`), el("span", { class: "hint" }, " (log in to Discogs)")),
+    el("details", {}, el("summary", {}, `Each record (${rest.length}${found.size ? " not found in the stores above" : ""})`),
+      el("ul", {}, rest.slice(0, 500).map((w) => el("li", {}, el("a", { href: `https://www.discogs.com/sell/release/${encodeURIComponent(w.release_id)}?${q}`,
+        target: "_blank", rel: "noopener" }, `${w.artist} – ${w.title}`))))));
+}
+
+// ------------------------------------------------------------- find stores in a new place
+const AREA_MAX_KM = 25;
+function areaRequests() { return JSON.parse(LS.getItem("vw.areaReqs") || "[]"); }
+function saveAreaRequests(list) { LS.setItem("vw.areaReqs", JSON.stringify(list.slice(-5))); }
+const AREA_STATUS = {
+  queued: "waiting for its turn",
+  searching: "looking for record shops",
+  reading: "reading their stock",
+  done: "done",
+  failed: "it didn't work",
+};
+function setupAreas() {
+  if (!state.site || !state.site.area_search) return;
+  $("areaBox").classList.remove("hidden");
+  $("areaCode").value = LS.getItem("vw.areaCode") || "";
+  $("areaBtn").onclick = requestArea;
+  showAreaRequests();
+  pollAreas();
+}
+function viewRadiusKm() {
+  const c = map.getCenter(), b = map.getBounds();
+  const half = Math.min(VWSearch.distanceKm(c.lat, c.lng, b.getNorth(), c.lng), VWSearch.distanceKm(c.lat, c.lng, c.lat, b.getEast()));
+  return { lat: c.lat, lon: c.lng, km: half };
+}
+async function requestArea() {
+  const msg = $("areaMsg");
+  const code = $("areaCode").value.trim();
+  if (!code) { msg.replaceChildren(el("div", { class: "areaReq" }, "Type the access code first.")); return; }
+  const v = viewRadiusKm();
+  if (v.km > AREA_MAX_KM) { msg.replaceChildren(el("div", { class: "areaReq" }, `Zoom in a little: the map shows more than ${AREA_MAX_KM * 2} km across.`)); return; }
+  $("areaBtn").disabled = true;
+  try {
+    const r = await api("api/areas", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, lat: +v.lat.toFixed(5), lon: +v.lon.toFixed(5), radius_km: +Math.max(0.3, v.km).toFixed(2), user: state.user || null }) });
+    LS.setItem("vw.areaCode", code);
+    saveAreaRequests([...areaRequests(), { id: r.id, at: Date.now(), lat: v.lat, lon: v.lon, km: v.km, status: "queued", started: r.started }]);
+    showAreaRequests();
+    pollAreas();
+  } catch (e) {
+    msg.replaceChildren(el("div", { class: "areaReq err" }, e.message));
+  }
+  $("areaBtn").disabled = false;
+}
+function showAreaRequests() {
+  const list = areaRequests().slice().reverse();
+  $("areaMsg").replaceChildren(...list.map((q) => {
+    const when = new Date(q.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const where = q.label || `${q.lat.toFixed(2)}, ${q.lon.toFixed(2)}`;
+    const res = q.result ? ` — ${q.result.found} shop${q.result.found === 1 ? "" : "s"}, ${q.result.readable} with online stock` : "";
+    const hint = q.status === "queued" && q.started === false ? " (it will run with the next daily update)" : "";
+    return el("div", { class: "areaReq" }, `${when} · ${where}: ${AREA_STATUS[q.status] || q.status}${res}${hint}`,
+      q.error ? ` (${q.error})` : null,
+      q.status === "done" ? [" · ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); setPoint(q.lat, q.lon, "picked"); } }, "show")] : null);
+  }));
+}
+let areaTimer = null;
+async function pollAreas() {
+  clearTimeout(areaTimer);
+  const list = areaRequests();
+  const open = list.filter((q) => !["done", "failed", "gone"].includes(q.status));
+  if (!open.length) return;
+  let finished = false;
+  for (const q of open) {
+    try {
+      const r = await fetch(`api/areas?id=${encodeURIComponent(q.id)}`, { cache: "no-store" });
+      if (r.status === 404) { q.status = "gone"; continue; }
+      const d = await r.json();
+      if (!d.ok) continue;
+      if (d.status === "done" && q.status !== "done") finished = true;
+      Object.assign(q, { status: d.status, result: d.result, error: d.error, label: (d.result && d.result.label) || d.label || q.label });
+    } catch { /* offline: try again later */ }
+  }
+  saveAreaRequests(list);
+  showAreaRequests();
+  if (finished) {   // the map was republished: load the new stores
+    state.stores = await fetch("data/stores.json", { cache: "no-cache" }).then((r) => r.json()).catch(() => state.stores);
+    state.userData = {};
+    drawPins([]);
+    runSearch();
+  }
+  areaTimer = setTimeout(pollAreas, 60_000);
 }
 
 function renderRec(r) {
@@ -739,8 +881,10 @@ $("placeForm").addEventListener("submit", async (e) => {
 // Static site: OpenStreetMap's address search, one lookup per press of Enter.
 async function nominatim(q) {
   const u = new URL("https://nominatim.openstreetmap.org/search");
-  for (const [k, v] of Object.entries({ q, format: "json", limit: 5, countrycodes: "ca",
-                                         viewbox: "-74.1,45.75,-73.3,45.35", bounded: 0 })) u.searchParams.set(k, v);
+  const b = map.getBounds();
+  for (const [k, v] of Object.entries({ q, format: "json", limit: 5, bounded: 0,
+                                         viewbox: [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map((x) => x.toFixed(3)).join(",") }))
+    u.searchParams.set(k, v);
   const r = await fetch(u, { headers: { "Accept-Language": navigator.language || "fr-CA" } });
   if (!r.ok) throw new Error("address lookup is unavailable right now");
   return { places: (await r.json()).map((x) => ({ name: x.display_name, lat: +x.lat, lon: +x.lon })) };
@@ -788,9 +932,17 @@ $("locate").addEventListener("click", () => locate());
   }
   drawPins([]);
   setupPush();
-  // Use the last place, then try the device's location.
+  setupAreas();
+  // A link to a place ("#@lat,lon,km", e.g. from a notification), the last place, or the device's location.
+  const hash = /^#@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(location.hash);
   const last = JSON.parse(LS.getItem("vw.point") || "null");
-  if (last && last.source === "picked") setPoint(last.lat, last.lon, "picked");
+  if (hash) {
+    const want = +hash[3];
+    state.radiusIdx = RADII.reduce((best, r, i) => Math.abs(r - want) < Math.abs(RADII[best] - want) ? i : best, 0);
+    $("radius").value = state.radiusIdx;
+    history.replaceState(null, "", location.pathname);
+    setPoint(+hash[1], +hash[2], "picked");
+  } else if (last && last.source === "picked") setPoint(last.lat, last.lon, "picked");
   else { setPoint(45.5225, -73.58, "default", { fly: true }); locate({ quiet: true }); }
 })();
 </script>

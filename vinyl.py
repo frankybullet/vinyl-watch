@@ -12,6 +12,8 @@ Vinyl Watch: central crawler, matching and search, from the command line.
   python vinyl.py search [USER] [--near LAT,LON] [--radius KM] [--kinds exact,title]
   python vinyl.py status                   stores, last crawl, items in stock
   python vinyl.py export [DIR]             write the static map site (default: site/)
+  python vinyl.py discover --near LAT,LON --radius KM   find the record shops of an area (OpenStreetMap)
+  python vinyl.py probe URL                 can this shop's stock be read? (a few requests)
   python vinyl.py push-setup               create the notifications store, write wrangler.toml
   python vinyl.py push-send [FILE]         send the app notifications queued by `daily`
   python vinyl.py push-test                send a test notification to every subscribed phone
@@ -52,6 +54,11 @@ def main(argv=None):
     d.add_argument("--no-alerts", action="store_true")
     d.add_argument("--push-file", default="data/pending_push.json")
     sub.add_parser("push-setup")
+    dv = sub.add_parser("discover")
+    dv.add_argument("--near", required=True, help="LAT,LON")
+    dv.add_argument("--radius", type=float, default=5)
+    dv.add_argument("--label")
+    sub.add_parser("probe").add_argument("url")
     sub.add_parser("push-send").add_argument("file", nargs="?", default="data/pending_push.json")
     sub.add_parser("push-test")
     args = ap.parse_args(argv)
@@ -77,6 +84,15 @@ def main(argv=None):
     elif args.cmd == "daily":
         import publish
         publish.daily(con, settings, args.dir, alerts=not args.no_alerts, push_file=args.push_file)
+    elif args.cmd == "discover":
+        import areas
+        lat, lon = (float(x) for x in args.near.split(","))
+        res = areas.discover(con, lat, lon, args.radius, settings, label=args.label)
+        print(f"{res['label']}: {res['found']} shop(s), {res['readable']} readable; new: {', '.join(res['new']) or 'none'}")
+        print("They are crawled with the others (python vinyl.py crawl).")
+    elif args.cmd == "probe":
+        import areas
+        print(areas.probe(args.url))
     elif args.cmd in ("push-setup", "push-send", "push-test"):
         import push
         {"push-setup": push.setup, "push-test": push.send_test,

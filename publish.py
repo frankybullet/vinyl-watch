@@ -96,13 +96,17 @@ def export_site(con, outdir, users):
         if not w[0]:
             continue
         _write_json(out / "data" / "users" / f"{u.lower()}.json",
-                    {"user": u, "wantlist_size": w[0], "synced_at": w[1], "matches": user_matches(con, u)})
+                    {"user": u, "wantlist_size": w[0], "synced_at": w[1], "matches": user_matches(con, u),
+                     # for the "other sellers on Discogs" links (wantlists are public on Discogs)
+                     "wants": [dict(r) for r in con.execute(
+                         "SELECT release_id, artist, title, thumb FROM wantlist WHERE username = ? "
+                         "ORDER BY artist, title", (u,))]})
         published.append(u)
     _write_json(out / "data" / "site.json", {
         "version": watcher.VERSION, "generated_at": db.now_iso(), "users": published,
         "default_user": published[0] if published else "",
         "default_center": {"lat": 45.5225, "lon": -73.5800},
-        "push_public_key": push.public_key()})
+        "push_public_key": push.public_key(), "area_search": True})
     return published
 
 
@@ -157,6 +161,16 @@ def daily(con, settings, site_dir="site", alerts=True, push_file=None):
     owner = os.environ.get("DISCOGS_USERNAME", "").strip()
     before = {u: match_keys(con, u) for u in users}
 
+    import areas
+    area_notes = []
+    try:   # "Find record stores here" requests from the app
+        area_notes = areas.process_requests(con, settings)
+    except Exception as e:
+        log(f"  !! Couldn't read the area requests: {e}")
+    on = areas.retire_expired(con)
+    if on:
+        log(f"{on} store(s) found by area searches are being watched.")
+
     for u in users:
         try:
             n = matcher.sync_wantlist(con, u)
@@ -177,9 +191,13 @@ def daily(con, settings, site_dir="site", alerts=True, push_file=None):
             new_by_user[u] = new
     if owner and alerts:
         notify(new_by_user.get(owner, []), errors)      # ntfy / email, owner only
+    for n in area_notes:   # how many of the requester's records the new area has
+        known = n.get("user") and n["user"].lower() in {u.lower() for u in users}
+        n["in_stock"] = search.search(con, n["user"], n["lat"], n["lon"], n["radius_km"])["total"] if known else None
     if push_file:
         Path(push_file).parent.mkdir(parents=True, exist_ok=True)
-        Path(push_file).write_text(json.dumps(new_by_user, ensure_ascii=False), encoding="utf-8")
+        Path(push_file).write_text(json.dumps({"matches": new_by_user, "areas": area_notes}, ensure_ascii=False),
+                                   encoding="utf-8")
     published = export_site(con, site_dir, users)
     log(f"Site written to {site_dir}/ for {', '.join(published) or 'nobody'}.")
     if errors:

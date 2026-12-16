@@ -135,9 +135,10 @@ def text_match(want, haystack):
     other = (set(hay.split()) & OTHER_VERSION) - set(title.split())
     if other:
         return False
-    # "Title Pt II", "Title Vol 2", "Title Again": a sequel, not the wanted album.
+    # "Title Pt II", "Title Vol 2", "Title Again": a sequel, not the wanted album;
+    # "Title Live": its live album.
     after = hay.split(f" {title} ", 1)[1].split()
-    if after and after[0] in SEQUEL_WORDS and after[0] not in title.split():
+    if after and after[0] in SEQUEL_WORDS | {"live"} and after[0] not in title.split():
         return False
     # Short or self-titled albums ("Gorillaz" by Gorillaz, "Blue") match far too
     # easily, so there the rest of the listing must be just edition/format words.
@@ -383,7 +384,8 @@ def format_price(item):
         return "?"
     amount = f"{item['price_cents'] / 100:.2f}"
     cur = item.get("currency") or "CAD"
-    return f"{amount} $" if cur == "CAD" else f"{amount} {cur}"
+    sign = {"CAD": "$", "EUR": "€", "GBP": "£"}.get(cur)
+    return f"{amount} {sign}" if sign else f"{amount} {cur}"
 
 
 def match_item(item, wants, by_release=None, other_pressings=True):
@@ -496,6 +498,7 @@ def read_shopify_feed(store, settings):
             seen.add(p["id"])
             it = shopify_feed_item(store["url"], p)
             if it:
+                it["currency"] = store.get("currency") or "CAD"   # the feed doesn't say
                 items.append(it)
         if n >= max_pages * 250:
             complete = False   # stopped at the page limit; there may be more

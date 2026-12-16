@@ -236,3 +236,19 @@ def test_pin_only_stores_are_never_crawled(monkeypatch):
     assert crawler.crawl(con, {}, force=True) == {}
     with pytest.raises(RuntimeError):
         crawler.crawl(con, {}, only="pin")
+
+
+def test_never_read_first_and_time_budget(monkeypatch):
+    con = db.connect(":memory:")
+    old = db.upsert_store(con, "old", name="Old", type="shopify", url="https://old.example")
+    db.upsert_store(con, "new", name="New", type="shopify", url="https://new.example")
+    db.finish_crawl(con, db.start_crawl(con, old), "error")
+    con.execute("UPDATE crawls SET started_at = '2000-01-01T00:00:00+00:00'")
+    order = []
+    monkeypatch.setattr(crawler, "crawl_store", lambda c, st, s: order.append(st["slug"]) or "ok")
+    monkeypatch.setattr(crawler, "log", lambda m: None)
+    assert list(crawler.crawl(con, {})) == ["new", "old"] and order == ["new", "old"]
+    ticks = iter([0, 0, 10_000])           # start, before store 1, before store 2
+    monkeypatch.setattr(crawler, "clock", lambda: next(ticks))
+    order.clear()
+    assert list(crawler.crawl(con, {"crawl_budget_minutes": 60}, force=True)) == ["new"]

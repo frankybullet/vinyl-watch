@@ -15,6 +15,7 @@ Needs: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, VAPID_PRIVATE_KEY; and
 
 import json
 import os
+import re
 from pathlib import Path
 
 import requests
@@ -79,9 +80,18 @@ class Cloudflare:
 
     def subscriptions(self, ns):
         """[(key, {"user", "subscription", "created"})] for every subscribed phone."""
+        return self.entries(ns, PREFIX)
+
+    def put(self, ns, key, value, ttl_days=60):
+        self.call("PUT", f"/storage/kv/namespaces/{ns}/values/{key}",
+                  params={"expiration_ttl": int(ttl_days * 86400)},
+                  data=json.dumps(value, ensure_ascii=False).encode(), raw=True)
+
+    def entries(self, ns, prefix):
+        """[(key, value as JSON)] for the KV keys starting with prefix."""
         out, cursor = [], None
         while True:
-            params = {"prefix": PREFIX, "limit": 1000}
+            params = {"prefix": prefix, "limit": 1000}
             if cursor:
                 params["cursor"] = cursor
             data = self.call("GET", f"/storage/kv/namespaces/{ns}/keys", params=params)
@@ -99,11 +109,16 @@ class Cloudflare:
         self.call("DELETE", f"/storage/kv/namespaces/{ns}/values/{key}")
 
 
-def write_wrangler_toml(ns_id=None, path=ROOT / "wrangler.toml"):
-    """Pages settings for `wrangler pages deploy`: the site folder and, when
-    notifications are set up, the KV store the subscribe function writes to."""
+def write_wrangler_toml(ns_id=None, path=ROOT / "wrangler.toml", repo=None):
+    """Pages settings for `wrangler pages deploy`: the site folder, the KV store the
+    functions write to (notification subscriptions, area requests) and the GitHub
+    repository whose workflow an area request starts."""
+    repo = repo if repo is not None else os.environ.get("GITHUB_REPOSITORY", "")
     text = (f'name = "{PROJECT}"\npages_build_output_dir = "site"\n'
             f'compatibility_date = "2025-06-01"\n')
+    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo or ""):
+        text += f'\n[vars]\nGITHUB_REPO = "{repo}"\n'
+
     if ns_id:
         text += f'\n[[kv_namespaces]]\nbinding = "{KV_BINDING}"\nid = "{ns_id}"\n'
     Path(path).write_text(text, encoding="utf-8")
@@ -195,18 +210,23 @@ def send_pending(path):
         log("No new matches to notify about.")
         return
     pending = json.loads(p.read_text(encoding="utf-8"))
-    if not pending:
+    matches, area_notes = pending.get("matches", {}), pending.get("areas", [])
+    cf = Cloudflare()
+    ns = cf.namespace(create=False) if cf.ok() else None
+    if not ns:
+        log("Notifications aren't set up yet (no Cloudflare store); skipping.")
+        return
+    sender = webpush_sender() if ready() else None
+    if area_notes:
+        import areas
+        areas.finish_requests(area_notes, cf, ns, sender)
+    if not matches:
         log("No new matches to notify about.")
         return
-    if not ready():
-        log("Notifications aren't set up (VAPID_PRIVATE_KEY or Cloudflare secrets missing); skipping.")
+    if sender is None:
+        log("Notifications aren't set up (VAPID_PRIVATE_KEY missing); skipping.")
         return
-    cf = Cloudflare()
-    ns = cf.namespace(create=False)
-    if not ns:
-        log("Nobody has turned notifications on yet.")
-        return
-    deliver(cf, ns, {u: message(alerts) for u, alerts in pending.items()}, webpush_sender())
+    deliver(cf, ns, {u: message(alerts) for u, alerts in matches.items()}, sender)
 
 
 def send_test():

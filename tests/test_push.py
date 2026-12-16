@@ -153,7 +153,7 @@ def test_send_pending_skips_without_secrets(tmp_path, monkeypatch):
     for k in ("VAPID_PRIVATE_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"):
         monkeypatch.delenv(k, raising=False)
     f = tmp_path / "p.json"
-    f.write_text(json.dumps({"me": [alert("A", "B")]}))
+    f.write_text(json.dumps({"matches": {"me": [alert("A", "B")]}, "areas": []}))
     push.send_pending(f)
     assert "aren't set up" in msgs[-1]
     push.send_pending(tmp_path / "missing.json")
@@ -241,6 +241,6 @@ def test_daily_queues_new_matches_per_user(tmp_path, monkeypatch):
     monkeypatch.setattr(crawler, "crawl", fake_crawl)
     queue = tmp_path / "pending.json"
     publish.daily(con, {}, tmp_path / "site", push_file=queue)
-    pending = json.loads(queue.read_text())
+    pending = json.loads(queue.read_text())["matches"]
     assert set(pending) == {"me", "friend"}
     assert [a["price"] for a in pending["friend"]] == ["20.00 $"]

@@ -10,11 +10,15 @@ asking us to slow down is left alone until its next slot.
 Used through vinyl.py:  python vinyl.py crawl [--store SLUG] [--force]
 """
 
+import time
+
 import requests
 
 import db
 import watcher
 from watcher import log, norm
+
+clock = time.monotonic   # replaced in tests
 
 READERS = {
     "discogs": watcher.read_discogs_seller,
@@ -69,6 +73,7 @@ def read_shopify_sitemap(con, store, settings):
         if not r.ok:
             continue
         item, available = watcher.shopify_js_item(base, handle, r.json())
+        item["currency"] = store.get("currency") or "CAD"
         if available:
             items.append(item)
         else:
@@ -138,9 +143,21 @@ def crawl(con, settings, only=None, force=False):
             raise RuntimeError(f"no enabled store with slug {only!r} (run: python vinyl.py seed)")
     retry = float(settings.get("retry_failed_hours", 6))
     todo = [s for s in stores if force or db.is_due(con, s, retry_failed_hours=retry)]
+
+    # Never-read stores first (e.g. just found by an area search), then the
+    # ones read longest ago, so a time budget that runs out leaves the freshest.
+    def last_start(s):
+        last = db.last_crawl(con, s["id"])
+        return (last is not None, last["started_at"] if last else "")
+    todo.sort(key=last_start)
+    budget = float(settings.get("crawl_budget_minutes", 0)) * 60   # 0 = no limit
+    started = clock()
     log(f"{len(todo)} of {len(stores)} store(s) due for a crawl.")
     out = {}
     for i, store in enumerate(todo, 1):
+        if budget and clock() - started > budget:
+            log(f"Time budget used up: {len(todo) - i + 1} store(s) left for the next run.")
+            break
         log(f"[{i}/{len(todo)}] {store['name']} ({store['type']})...")
         out[store["slug"]] = crawl_store(con, store, settings)
     return out
