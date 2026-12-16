@@ -554,15 +554,15 @@ async function renderElsewhere(box, data) {
   let country, wants;
   try { [country, wants] = await Promise.all([countryAt(c.lat, c.lon), userWants()]); } catch { holder.remove(); return; }
   if (!country || !wants.length || !holder.isConnected) { holder.remove(); return; }
-  const q = new URLSearchParams({ ships_from: country }).toString();   // Discogs uses English names: "United States"
+  const q = new URLSearchParams({ shipsFrom: country }).toString();   // Discogs' marketplace filter, English names: "United States"
   const found = new Set(data.results.map((r) => r.record.release_id));
   const rest = wants.filter((w) => !found.has(w.release_id));
   holder.append(el("h3", {}, `Other sellers on Discogs in ${country}`),
     el("div", { class: "hint" }, `Discogs only tells the country a seller ships from, not the city: these may be anywhere in ${country}.`),
-    el("div", { style: "margin-top:8px" }, el("a", { href: `https://www.discogs.com/sell/mywants?${q}`, target: "_blank", rel: "noopener" },
+    el("div", { style: "margin-top:8px" }, el("a", { href: `https://www.discogs.com/shop/mywants/?${q}`, target: "_blank", rel: "noopener" },
       `Your whole wantlist for sale from ${country} ↗`), el("span", { class: "hint" }, " (log in to Discogs)")),
     el("details", {}, el("summary", {}, `Each record (${rest.length}${found.size ? " not found in the stores above" : ""})`),
-      el("ul", {}, rest.slice(0, 500).map((w) => el("li", {}, el("a", { href: `https://www.discogs.com/sell/release/${encodeURIComponent(w.release_id)}?${q}`,
+      el("ul", {}, rest.slice(0, 500).map((w) => el("li", {}, el("a", { href: `https://www.discogs.com/shop/release/${encodeURIComponent(w.release_id)}?${q}`,
         target: "_blank", rel: "noopener" }, `${w.artist} – ${w.title}`))))));
 }
 
