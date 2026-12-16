@@ -189,7 +189,7 @@ def test_api_geocode_is_cached(client, monkeypatch):
 
 def test_map_page_served(client):
     r = client.get("/map")
-    assert r.status_code == 200 and b"Search this area" in r.data
+    assert r.status_code == 200 and b"Search here" in r.data
 
 
 def test_pin_only_stores_are_on_the_map_but_never_searched():

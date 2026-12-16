@@ -106,7 +106,11 @@ def export_site(con, outdir, users):
         "version": watcher.VERSION, "generated_at": db.now_iso(), "users": published,
         "default_user": published[0] if published else "",
         "default_center": {"lat": 45.5225, "lon": -73.5800},
-        "push_public_key": push.public_key(), "area_search": True})
+        "push_public_key": push.public_key(), "area_search": True,
+        # places already looked through for shops (the app only starts a new
+        # store search by itself where none covers the circle)
+        "areas": [dict(r) for r in con.execute(
+            "SELECT lat, lon, radius_km, created_at FROM areas WHERE shops_found > 0 ORDER BY created_at")]})
     return published
 
 
