@@ -168,6 +168,7 @@ def daily(con, settings, site_dir="site", alerts=True, push_file=None):
     except Exception as e:
         log(f"  !! Couldn't read the area requests: {e}")
     on = areas.retire_expired(con)
+    areas.merge_shared_sellers(con)
     if on:
         log(f"{on} store(s) found by area searches are being watched.")
 

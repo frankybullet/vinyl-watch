@@ -424,3 +424,18 @@ def test_zero_shops_is_double_checked_with_nominatim(monkeypatch):
     monkeypatch.setattr(areas, "sleep", lambda s: None)
     monkeypatch.setattr(areas, "log", lambda m: None)
     assert [s["name"] for s in areas.find_shops(41.9088, -87.6776, 2)] == ["Shuga Records"]
+
+
+def test_shared_discogs_inventory_is_read_once():
+    con = db.connect(":memory:")
+    db.upsert_store(con, "academy", name="Academy Records", type="discogs", seller="academyrecords",
+                    lat=40.73, lon=-73.99, origin="found", enabled=True)
+    db.upsert_store(con, "academy-cds", name="Academy Records & CDs", type="discogs", seller="AcademyRecords",
+                    lat=40.74, lon=-73.99, origin="found", enabled=True)
+    db.upsert_store(con, "other", name="Other", type="discogs", seller="other", lat=40.7, lon=-74, origin="found",
+                    enabled=True)
+    assert areas.merge_shared_sellers(con) == ["academy-cds"]
+    assert db.get_store(con, "academy-cds")["type"] == "none"
+    assert "Academy Records" in db.get_store(con, "academy-cds")["notes"]
+    assert db.get_store(con, "academy")["type"] == "discogs" and db.get_store(con, "other")["type"] == "discogs"
+    assert areas.merge_shared_sellers(con) == []

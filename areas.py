@@ -372,6 +372,7 @@ def discover(con, lat, lon, radius_km, settings=None, area_id=None, label=None, 
                     (area_id, label, lat, lon, radius_km, requested_by, now.isoformat(timespec="seconds"),
                      until, len(shops), readable))
     retire_expired(con, now)
+    merge_shared_sellers(con)
     return {"id": area_id, "label": label, "lat": lat, "lon": lon, "radius_km": radius_km,
             "found": len(shops), "readable": readable, "new": new}
 
@@ -389,6 +390,34 @@ def retire_expired(con, now=None):
             if bool(s["enabled"]) != keep:
                 con.execute("UPDATE stores SET enabled = ? WHERE id = ?", (int(keep), s["id"]))
     return on
+
+
+def merge_shared_sellers(con):
+    """Two shops can share one Discogs inventory (e.g. a shop and its annex).
+    Read it once: the first store keeps it; a found store that repeats it
+    becomes a map pin only, and its copy of the stock is dropped.
+    Returns the slugs changed."""
+    owner, changed = {}, []
+    rows = con.execute("SELECT id, slug, name, seller, origin FROM stores WHERE type = 'discogs' AND enabled = 1 "
+                       "AND seller IS NOT NULL ORDER BY origin = 'found', id").fetchall()
+    with con:
+        for r in rows:
+            key = r["seller"].strip().lower()
+            if key not in owner:
+                owner[key] = r
+                continue
+            if r["origin"] != "found":   # hand-listed stores are never changed here
+                continue
+            first = owner[key]
+            con.execute("UPDATE stores SET type = 'none', notes = ? WHERE id = ?",
+                        (f"Same Discogs shop as {first['name']} ({r['seller']}): its records are listed there.",
+                         r["id"]))
+            con.execute("UPDATE catalogue_items SET in_stock = 0 WHERE store_id = ?", (r["id"],))
+            con.execute("DELETE FROM matches WHERE item_id IN (SELECT id FROM catalogue_items WHERE store_id = ?)",
+                        (r["id"],))
+            changed.append(r["slug"])
+            log(f"  {r['name']}: same Discogs shop as {first['name']}; read once, under {first['name']}.")
+    return changed
 
 
 # --------------------------------------------------------------------------
