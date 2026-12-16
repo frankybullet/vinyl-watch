@@ -99,6 +99,11 @@
   .handle { width: 40px; height: 5px; border-radius: 3px; background: #cfc8bf; margin: 0 auto 10px; }
   #summary { font-weight: 650; font-size: 17px; }
   #sub { color: var(--muted); font-size: 13px; margin-top: 2px; min-height: 18px; }
+  .radiusRow { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 14px; }
+  .radiusRow input { width: 58px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 8px; font: inherit;
+                     text-align: center; background: #fff; }
+  .radiusRow .step { width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; background: #fff;
+                     font-size: 17px; line-height: 1; color: inherit; }
   .tabs { display: flex; gap: 6px; padding: 10px 16px 8px; flex: none; }
   .tabs button { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 6px 14px; font-size: 14px; }
   .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
@@ -169,6 +174,13 @@
   <div class="grab" id="grab">
     <div class="handle"></div>
     <div id="summary">Vinyl Watch</div>
+    <div class="radiusRow">
+      <span>Within</span>
+      <button id="radiusLess" class="step" aria-label="Smaller circle">−</button>
+      <input id="radiusKm" type="number" inputmode="decimal" min="0.5" max="50" step="0.5" aria-label="Distance in km">
+      <button id="radiusMore" class="step" aria-label="Bigger circle">+</button>
+      <span>km</span>
+    </div>
     <div id="sub"></div>
     <div id="areaBanner" class="hidden" role="status" aria-live="polite"></div>
   </div>
@@ -199,11 +211,6 @@
         <button id="notifBtn" class="btn hidden"></button>
       </fieldset>
       <fieldset>
-        <legend>Distance: <span id="radiusLabel"></span></legend>
-        <input id="radius" type="range" min="0" max="12" step="1" aria-label="Search radius">
-        <div class="hint">The circle around your position or the pin. Drag the pin, or move the map and tap “Search here”.</div>
-      </fieldset>
-      <fieldset>
         <legend>Match</legend>
         <label class="check"><input type="checkbox" name="kind" value="exact" checked> Exact pressing <span class="hint">(Discogs shops)</span></label>
         <label class="check"><input type="checkbox" name="kind" value="other_pressing" checked> Other pressing <span class="hint">(Discogs shops)</span></label>
@@ -225,7 +232,7 @@
 
 <script>
 "use strict";
-const RADII = [0.5, 1, 1.5, 2, 3, 4, 5, 7.5, 10, 15, 20, 30, 50];   // km, slider steps
+const RADIUS_MIN = 0.5, RADIUS_MAX = 50;   // km
 const KIND_LABEL = { exact: "Exact pressing", other_pressing: "Other pressing", title: "Title match" };
 const LS = window.localStorage;
 const $ = (id) => document.getElementById(id);
@@ -234,7 +241,7 @@ const state = {
   user: LS.getItem("vw.user") || "",
   point: null,                 // {lat, lon, source: "me" | "picked" | "default"}
   mode: "circle",              // "circle" (point + radius) or "area" (visible map)
-  radiusIdx: Number(LS.getItem("vw.radiusIdx") ?? 4),
+  radiusKm: Number(LS.getItem("vw.radiusKm")) || 5,
   stores: [], storeMarkers: {}, lastBbox: null, selected: null, searching: false,
   site: null,                  // published static site: data/site.json (null = local app with /api/v2)
   userData: {},                // static mode: user (lowercase) -> data/users/<user>.json
@@ -310,9 +317,15 @@ function fitCircle(duration = 0.5) {
                     : { paddingTopLeft: [20, 80], paddingBottomRight: [20, Math.max(m.bottom - sh.top, 0) + 20] };
   flying(); map.flyToBounds(circle.getBounds(), { ...opts, duration });
 }
+function setRadius(k) {
+  k = Math.min(RADIUS_MAX, Math.max(RADIUS_MIN, Math.round(Number(k) * 10) / 10 || 5));
+  state.radiusKm = k;
+  LS.setItem("vw.radiusKm", k);
+  if (document.activeElement !== $("radiusKm")) $("radiusKm").value = k;
+  return k;
+}
 function updateCircle() {
-  const r = RADII[state.radiusIdx];
-  $("radiusLabel").textContent = `within ${km(r)}`;
+  const r = state.radiusKm;
   if (!state.point || state.mode !== "circle") { circle.remove(); return; }
   circle.setLatLng([state.point.lat, state.point.lon]).setRadius(r * 1000).addTo(map);
 }
@@ -329,14 +342,10 @@ map.on("dragend", offerArea);
 map.on("zoomend", offerArea);
 function hideSearchArea() { $("searchArea").classList.add("hidden"); }
 $("searchArea").addEventListener("click", () => {
-  const v = viewArea();   // middle of what you see, out to its nearest edge
-  let i = 0;
-  RADII.forEach((r, k) => { if (r <= v.km * 1.05) i = k; });
-  state.radiusIdx = i;
-  $("radius").value = i;
-  LS.setItem("vw.radiusIdx", i);
+  const v = viewArea();   // middle of what you see; the distance stays yours
   $("searchArea").classList.add("hidden");
   setPoint(v.lat, v.lon, "picked", { fly: false });
+  if (state.radiusKm > v.km * 1.05) fitCircle(0.5);   // zoom out so the whole circle shows
   // A place Vinyl Watch has never looked through: look for its record shops
   // too (one request, then a notification). Known places just search.
   if (state.site && state.site.area_search && state.user && !circleKnown()) requestArea({ auto: true });
@@ -434,7 +443,7 @@ function options() {
     const b = visibleBounds();
     o.bbox = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map((x) => +x.toFixed(5));
   } else if (state.point) {
-    o.radiusKm = RADII[state.radiusIdx];
+    o.radiusKm = state.radiusKm;
   }
   return o;
 }
@@ -486,8 +495,7 @@ async function runSearch() {
 
 function where() {
   if (state.mode === "area") return "in this area";
-  const src = state.point?.source === "me" ? "of you" : "of the pin";
-  return `within ${km(RADII[state.radiusIdx])} ${src}`;
+  return state.point?.source === "me" ? "of you" : "of the pin";   // follows the "Within [5] km" box
 }
 
 function renderResults(data) {
@@ -627,7 +635,7 @@ async function placeName(lat, lon) {   // "Rouen", for the progress line and the
 // Finding new stores uses the search circle itself (at most 25 km): what you
 // see on the map is what gets searched.
 function findCircle() {
-  if (state.point) return { lat: state.point.lat, lon: state.point.lon, km: Math.min(RADII[state.radiusIdx], AREA_MAX_KM) };
+  if (state.point) return { lat: state.point.lat, lon: state.point.lon, km: Math.min(state.radiusKm, AREA_MAX_KM) };
   const v = viewArea();
   return { ...v, km: Math.min(v.km, AREA_MAX_KM) };
 }
@@ -640,7 +648,7 @@ function findCard(lead, primary) {
   return el("div", { class: "findCard" + (primary ? " primary" : "") }, el("div", {}, lead),
     el("button", { class: "popbtn", onclick: () => requestArea() }, "Look for record stores in this circle"),
     el("div", { class: "hint", style: "margin-top:6px" }, "Searches OpenStreetMap ", what,
-      RADII[state.radiusIdx] > AREA_MAX_KM ? " (25 km at most)" : "", ". Takes 15–40 minutes; you'll get a notification."));
+      state.radiusKm > AREA_MAX_KM ? " (25 km at most)" : "", ". Takes 15–40 minutes; you'll get a notification."));
 }
 async function requestArea({ auto = false } = {}) {
   if (!state.user) { showTab("options"); $("user").focus(); banner("failed", "Enter your Discogs username first, then try again."); return; }
@@ -702,10 +710,7 @@ function showAreaRequests() {
 function showArea(q) {
   markSeen();
   $("areaBanner").classList.add("hidden");
-  const want = q.km;
-  state.radiusIdx = RADII.reduce((best, r, i) => Math.abs(r - want) < Math.abs(RADII[best] - want) ? i : best, 0);
-  $("radius").value = state.radiusIdx;
-  LS.setItem("vw.radiusIdx", state.radiusIdx);
+  setRadius(q.km);
   showTab("results");
   setPoint(q.lat, q.lon, "picked");
 }
@@ -784,18 +789,31 @@ function renderNeedSync() {
 
 // ------------------------------------------------------------- options
 $("user").value = state.user;
-$("radius").value = state.radiusIdx;
-$("radius").max = RADII.length - 1;
-$("radius").addEventListener("input", () => {
-  state.radiusIdx = Number($("radius").value);
-  LS.setItem("vw.radiusIdx", state.radiusIdx);
-  if (state.mode === "area") state.mode = "circle";
+// The distance box under the summary: type a number of km (5 by default).
+$("radiusKm").value = state.radiusKm;
+$("radiusKm").addEventListener("input", () => {
+  const v = Number($("radiusKm").value);
+  if (!(v >= RADIUS_MIN)) return;   // still typing ("", "0.")
+  setRadius(v);
   updateCircle();
   debouncedSearch();
 });
-$("radius").addEventListener("change", () => {
-  if (state.point && state.mode === "circle") { hideSearchArea(); fitCircle(0.4); }
+$("radiusKm").addEventListener("change", () => {
+  setRadius($("radiusKm").value);
+  $("radiusKm").value = state.radiusKm;
+  updateCircle();
+  runSearch();
+  if (state.point) { hideSearchArea(); fitCircle(0.4); }
 });
+$("radiusKm").addEventListener("keydown", (e) => { if (e.key === "Enter") $("radiusKm").blur(); });
+for (const [id, d] of [["radiusLess", -1], ["radiusMore", 1]]) {
+  $(id).addEventListener("click", () => {
+    const k = state.radiusKm, step = k < 2 ? 0.5 : k < 10 ? 1 : 5;
+    setRadius(d > 0 ? Math.floor(k / step) * step + step : Math.ceil(k / step) * step - step);
+    updateCircle(); runSearch();
+    if (state.point) { hideSearchArea(); fitCircle(0.4); }
+  });
+}
 for (const box of document.querySelectorAll("input[name=kind], input[name=stype]")) {
   const key = `vw.opt.${box.name}.${box.value}`;
   if (LS.getItem(key) === "0") box.checked = false;
@@ -1058,9 +1076,7 @@ $("locate").addEventListener("click", () => locate());
   const hash = /^#@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(location.hash);
   const last = JSON.parse(LS.getItem("vw.point") || "null");
   if (hash) {
-    const want = +hash[3];
-    state.radiusIdx = RADII.reduce((best, r, i) => Math.abs(r - want) < Math.abs(RADII[best] - want) ? i : best, 0);
-    $("radius").value = state.radiusIdx;
+    setRadius(+hash[3]);
     history.replaceState(null, "", location.pathname);
     setPoint(+hash[1], +hash[2], "picked");
   } else if (last && last.source === "picked") setPoint(last.lat, last.lon, "picked");
