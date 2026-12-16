@@ -316,7 +316,7 @@ function knowsStoresIn(bounds) {
 }
 const offerArea = () => {
   if (Date.now() <= flyingUntil) return;
-  const find = state.site && state.site.area_search && !knowsStoresIn(map.getBounds());
+  const find = state.site && state.site.area_search && !knowsStoresIn(visibleBounds());
   $("searchArea").textContent = find ? "Find record stores in this area" : "Search this area";
   $("searchArea").dataset.find = find ? "1" : "";
   $("searchArea").classList.remove("hidden");
@@ -418,7 +418,7 @@ function options() {
   if (mp > 0) o.maxPrice = mp;
   if (state.point) { o.lat = +state.point.lat.toFixed(5); o.lon = +state.point.lon.toFixed(5); }
   if (state.mode === "area") {
-    const b = map.getBounds();
+    const b = visibleBounds();
     o.bbox = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map((x) => +x.toFixed(5));
   } else if (state.point) {
     o.radiusKm = RADII[state.radiusIdx];
@@ -589,8 +589,18 @@ function setupAreas() {
   showAreaRequests();
   pollAreas();
 }
+// The part of the map you can actually see: on a phone the sheet covers the
+// bottom, on a wide screen the side panel covers the left.
+function visibleBounds() {
+  const m = map.getContainer().getBoundingClientRect(), sh = sheet.getBoundingClientRect();
+  let x0 = 0, x1 = m.width, y0 = 0, y1 = m.height;
+  if (window.matchMedia("(min-width: 900px)").matches) x0 = Math.min(Math.max(sh.right - m.left, 0), m.width - 50);
+  else y1 = Math.max(Math.min(sh.top - m.top, m.height), 120);
+  y0 = Math.min(70, y1 - 50);   // under the search bar
+  return L.latLngBounds(map.containerPointToLatLng([x0, y1]), map.containerPointToLatLng([x1, y0]));
+}
 function viewArea() {
-  const c = map.getCenter(), b = map.getBounds();
+  const b = visibleBounds(), c = b.getCenter();
   const half = Math.min(VWSearch.distanceKm(c.lat, c.lng, b.getNorth(), c.lng), VWSearch.distanceKm(c.lat, c.lng, c.lat, b.getEast()));
   return { lat: c.lat, lon: c.lng, km: Math.min(Math.max(half, 0.3), AREA_MAX_KM) };
 }
@@ -607,9 +617,15 @@ async function requestArea() {
   if (!state.user) { showTab("options"); $("user").focus(); banner("failed", "Enter your Discogs username first, then try again."); return; }
   const v = viewArea();
   $("areaBtn").disabled = true;
-  banner("", "Asking…", true);
+  // Show the circle that will be searched, and ask first: the place name
+  // makes a wrong spot obvious ("Summit" when you meant New York).
+  const preview = L.circle([v.lat, v.lon], { radius: v.km * 1000, color: "#b5651d", weight: 2, dashArray: "6 6", fillOpacity: 0.06 }).addTo(map);
   try {
     const label = await placeName(v.lat, v.lon);
+    const ok = confirm(`Look for record stores within ${v.km < 10 ? v.km.toFixed(1) : Math.round(v.km)} km of ${label || "the middle of the map"} (the dashed circle)?\n\nIt takes 15–40 minutes; you'll get a notification.`);
+    if (!ok) { preview.remove(); $("areaBtn").disabled = false; return; }
+    banner("", "Asking…", true);
+    setTimeout(() => preview.remove(), 4000);
     const r = await api("api/areas", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ user: state.user, lat: +v.lat.toFixed(5), lon: +v.lon.toFixed(5), radius_km: +v.km.toFixed(2), label }) });
     saveAreaRequests([...areaRequests(), { id: r.id, at: Date.now(), lat: v.lat, lon: v.lon, km: v.km, label, status: "queued", started: r.started }]);
@@ -619,6 +635,7 @@ async function requestArea() {
     pollAreas();
     runSearch();
   } catch (e) {
+    preview.remove();
     banner("failed", "Couldn't start the search: " + e.message);
   }
   $("areaBtn").disabled = false;

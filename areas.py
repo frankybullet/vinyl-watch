@@ -48,7 +48,8 @@ EURO = {"FR", "BE", "DE", "NL", "LU", "IT", "ES", "PT", "IE", "AT", "FI", "GR", 
         "LV", "LT", "MT", "CY", "HR"}
 # OpenStreetMap's shop=music also covers instrument shops, sheet music and lessons.
 NOT_RECORDS = re.compile(r"guitar|guitare|piano|drum|violin|violon|lutherie|luthier|instrument|partition|sheet music|"
-                         r"music school|école de musique|ecole de musique|academy|académie|conservatoire|karaoke|"
+                         r"music school|school of rock|\bschool\b|école de musique|ecole de musique|academy|académie|conservatoire|karaoke|"
+                         r"sam ash|guitar center|long & mcquade|long and mcquade|steve's music|"
                          r"\bsax|\bbrass|accordion|accordéon|\bbatterie|\bdj gear", re.I)
 IGNORED_WORDS = {"le", "la", "les", "the", "de", "du", "des", "records", "record", "disques", "disquaire",
                  "vinyl", "vinyle", "vinyles", "shop", "store", "music", "musique", "and", "et"}
