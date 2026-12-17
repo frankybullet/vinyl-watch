@@ -451,3 +451,52 @@ def test_area_is_named_after_its_shops_city(monkeypatch):
     con = db.connect(":memory:")
     res = areas.discover(con, *PARIS, 1.5, {}, label="Weehawken", now=T0)
     assert res["label"] == shops[0]["city"]
+
+
+LOOKS_TEST = r"""
+const mod = await import(process.argv[2]);
+const kv = new Map();   // key -> [value, metadata]
+const dispatched = [];
+globalThis.fetch = async (url) => { dispatched.push(url); return new Response(null, { status: 204 }); };
+const env = { GITHUB_TOKEN: "tok", GITHUB_REPO: "me/vinyl-watch",
+              ASSETS: { fetch: async () => new Response(JSON.stringify({ users: ["Me"] })) },
+              SUBS: { get: async (k) => (kv.get(k) || [null])[0],
+                      put: async (k, v, o) => kv.set(k, [v, (o || {}).metadata]),
+                      list: async ({ prefix }) => ({ keys: [...kv].filter(([k]) => k.startsWith(prefix))
+                                                         .map(([name, [, metadata]]) => ({ name, metadata })) }) } };
+const post = async (b) => { const r = await mod.onRequestPost({ request: new Request("https://x.dev/api/looks",
+  { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }), env });
+  return [r.status, await r.json()]; };
+const out = {};
+out.stranger = (await post({ user: "nobody", lat: 40.74, lon: -73.98, radius_km: 5 }))[0];
+out.nyc = (await post({ user: "Me", lat: 40.74, lon: -73.98, radius_km: 5 }))[1];
+out.nycAgain = (await post({ user: "me", lat: 40.75, lon: -73.99, radius_km: 5 }))[1];
+out.mtl = (await post({ user: "me", lat: 45.52, lon: -73.58, radius_km: 5 }))[1];
+out.keys = [...kv.keys()].filter((k) => k.startsWith("look:")).sort();
+for (let i = 0; i < 6; i++) await post({ user: "me", lat: 10 + i, lon: 10, radius_km: 5 });
+out.dispatches = dispatched.length;
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_looks_function(tmp_path):
+    mod = tmp_path / "looks.mjs"
+    shutil.copy(os.path.join(ROOT, "functions", "api", "looks.js"), mod)
+    t = tmp_path / "t.mjs"
+    t.write_text(LOOKS_TEST)
+    out = json.loads(subprocess.run([NODE, str(t), mod.as_uri()], capture_output=True, text=True, check=True).stdout)
+    assert out["stranger"] == 403
+    assert out["nyc"] == {"ok": True, "new_place": True, "started": True}      # a new place: a run starts
+    assert out["nycAgain"] == {"ok": True, "new_place": False, "started": False}
+    assert out["mtl"]["new_place"] and out["mtl"]["started"]
+    assert out["keys"] == ["look:me:40.7,-74.0", "look:me:40.8,-74.0", "look:me:45.5,-73.6"]   # ~10 km cells
+    assert out["dispatches"] == 6                                              # at most 6 runs a day
+
+
+def test_looked_places_reads_kv(monkeypatch):
+    cf = FakeCF({"look:me:40.7,-74.0": {"lat": 40.74, "lon": -73.98, "radius_km": 5, "at": "x"},
+                 "area:abc": {"lat": 1, "lon": 1, "radius_km": 1}})
+    assert areas.looked_places(cf) == [{"lat": 40.74, "lon": -73.98, "radius_km": 5.0}]
+    assert areas.in_places({"lat": 40.70, "lon": -73.95}, areas.looked_places(cf))
+    assert not areas.in_places({"lat": 45.52, "lon": -73.58}, areas.looked_places(cf))

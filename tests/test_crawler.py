@@ -275,3 +275,14 @@ def test_shopify_feed_limit_then_sitemap_for_the_rest(con, web, monkeypatch):
     items = stock(con, st)
     assert len(items) == 250 and "product-10" in items
     assert db.last_crawl(con, st["id"])["complete"] == 0
+
+
+def test_crawl_reads_only_shops_in_looked_at_places(con, web):
+    """The daily run reads only the shops where the app was used lately."""
+    db.upsert_store(con, "mtl", name="Mtl", type="shopify", url="https://mtl.example", lat=45.52, lon=-73.58)
+    db.upsert_store(con, "nyc", name="Nyc", type="shopify", url="https://nyc.example", lat=40.73, lon=-73.99)
+    for host in ("mtl", "nyc"):
+        web.routes[f"https://{host}.example/products.json?limit=250&page=1"] = {"products": [shopify_product(1, "X")]}
+    assert set(crawler.crawl(con, SETTINGS, places=[{"lat": 40.74, "lon": -73.98, "radius_km": 5}])) == {"nyc"}
+    assert set(crawler.crawl(con, SETTINGS, places=[])) == set()            # looking nowhere: nothing read
+    assert set(crawler.crawl(con, SETTINGS, places=None)) == {"mtl"}        # unknown: every due shop (nyc read already)

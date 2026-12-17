@@ -31,6 +31,7 @@ from the stores. Adding users must not add requests to stores.
 | `matcher.py` | Matches wantlists against in-stock items, database only (word index + `watcher.match_item`). `sync_wantlist` copies a wantlist from Discogs. |
 | `search.py` | Area search: centre + radius and/or bbox; sorted by distance, match kind, price. |
 | `areas.py`, `functions/api/areas.js` | "Find record stores here" in the app. No access code: the function accepts only usernames the site publishes, queues the request in KV (`area:<id>`, max 10/day for everyone) and starts `crawl.yml` (fine-grained `GITHUB_TOKEN` Pages secret). The run (`process_requests`) lists the area's record shops on OpenStreetMap (Overpass, then two mirrors, then Nominatim's "music shop" search; if all are down the request stays queued for the next run, up to 3 tries), probes each website once (Discogs link, Shopify, WooCommerce; else guesses a Discogs seller name, kept only if it ships from the area's country with ≥20 listings and a matching location), adds them with `origin='found'` (a found shop that repeats another store's Discogs seller becomes a pin only: `merge_shared_sellers`, so each inventory is read once); they're crawled while an area covers them (`area_active_days`), then disabled (`retire_expired`). Hand-listed stores (`origin='yaml'`) are never touched by this. `vinyl.py discover` / `probe` do it by hand. |
+| `functions/api/looks.js` | Where the app is used (owner's choice, 2026-12-17: read only the places being looked at). The page reports its search circle (`noteLook`, after it settles; not the default point) as KV `look:<user>:<~10 km cell>` with the circle in metadata, kept 3 days. A place no current look covers starts `crawl.yml` straight away (max 6/day). The daily run reads only shops inside current looks (`areas.looked_places`, `in_places`; radius + 2 km, at least 5 km) plus this run's store-search circles; every shop if KV can't be read; none if nobody looked anywhere. |
 | `api.py` | Flask blueprint at `/api/v2` (search, stores, wantlist sync), registered in `app.py`. |
 | `vinyl.py` | Command line: seed, crawl, sync, match, search, status, export, daily. |
 | `publish.py` | The daily routine (`daily`: sync users → crawl → match → owner alerts via ntfy/email → export) and the static site export (`export_site`). |
@@ -63,8 +64,10 @@ Never print, log, or commit the token, and never put it in a URL.
   Discogs API 1.5 s and its 60/min limit).
 - Back off on 429/420/430 and 5xx, honour `Retry-After`, slow down for the rest
   of the run; give up on a store for this run rather than hammer it.
-- One crawl per store per schedule slot, centrally. Never crawl on a user's
-  request or search.
+- One crawl per store per schedule slot, centrally (`is_due`, `crawl_every_hours`):
+  a user's action may start a run (a store search, or looking at a place that
+  isn't being read: owner's choice 2026-12-17), but never makes a store be read
+  more than once a day, and searching itself never reads a store.
 
 **Matching: precision over recall.** A missed record is better than a false
 alert. Keep the guards in `text_match`: self-titled and one-word titles

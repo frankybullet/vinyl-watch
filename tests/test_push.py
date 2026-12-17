@@ -231,7 +231,7 @@ def test_daily_queues_new_matches_per_user(tmp_path, monkeypatch):
     monkeypatch.setattr(publish, "log", lambda m: None)
     monkeypatch.setattr(publish, "notify", lambda new, errors=(): None)
 
-    def fake_crawl(c, settings, only=None, force=False):   # a new Madvillainy copy appears at "far"
+    def fake_crawl(c, settings, only=None, force=False, places=None):   # a new Madvillainy copy appears at "far"
         db.save_catalogue(c, ids["far"], [
             {"item_key": "f", "title": "Madvillain - Madvillainy", "match_text": "Madvillain - Madvillainy",
              "media_text": "LP", "price_cents": 1500},

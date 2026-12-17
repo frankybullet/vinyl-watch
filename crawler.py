@@ -145,11 +145,18 @@ def crawl_store(con, store, settings):
     return "ok"
 
 
-def crawl(con, settings, only=None, force=False):
+def crawl(con, settings, only=None, force=False, places=None):
     """Crawl every enabled store that is due (or just `only`, a slug).
     force=True ignores the schedule, for testing a store by hand.
+    places: if a list of circles ({lat, lon, radius_km}), only stores inside
+    them are read (the places the app was used in lately; see areas.looked_places).
     Returns {slug: status} for the stores crawled."""
     stores = [s for s in db.get_stores(con) if s["type"] != "none"]   # "none": map pin only
+    if places is not None and not only:
+        import areas
+        kept = [s for s in stores if areas.in_places(s, places)]
+        log(f"Reading only the shops where the app was used lately: {len(kept)} of {len(stores)}.")
+        stores = kept
     if only:
         stores = [s for s in stores if s["slug"] == only]
         if not stores:

@@ -119,7 +119,7 @@ def test_daily_routine(tmp_path, monkeypatch):
     monkeypatch.setattr(watcher, "log", lambda m: None)
     monkeypatch.setattr(publish, "log", lambda m: None)
 
-    def fake_crawl(c, settings, only=None, force=False):     # a new copy of Plastic Beach appears
+    def fake_crawl(c, settings, only=None, force=False, places=None):     # a new copy of Plastic Beach appears
         db.save_catalogue(c, ids["far"], [
             {"item_key": "f", "title": "Madvillain - Madvillainy", "match_text": "Madvillain - Madvillainy",
              "media_text": "LP", "price_cents": 1500},

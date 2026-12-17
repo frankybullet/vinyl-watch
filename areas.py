@@ -409,6 +409,33 @@ def retire_expired(con, now=None):
     return on
 
 
+def looked_places(cf=None):
+    """Where the app was used in the last few days (functions/api/looks.js):
+    [{lat, lon, radius_km}], one per user and ~10 km cell. None when the KV
+    store can't be read (then the daily run reads every shop, as before)."""
+    import push
+    try:
+        cf = cf or push.Cloudflare()
+        if not cf.ok():
+            return None
+        ns = cf.namespace(create=False)
+        if not ns:
+            return None
+        return [{"lat": float(v["lat"]), "lon": float(v["lon"]), "radius_km": float(v["radius_km"])}
+                for _, v in cf.entries(ns, "look:") if isinstance(v, dict) and "lat" in v]
+    except Exception as e:
+        log(f"  !! Couldn't read where the app was used ({e}); reading every shop.")
+        return None
+
+
+def in_places(store, places, margin_km=2.0, min_km=5.0):
+    """Is this store inside one of the looked-at circles (a little wider)?"""
+    if store["lat"] is None or store["lon"] is None:
+        return False
+    return any(distance_km(p["lat"], p["lon"], store["lat"], store["lon"]) <= max(p["radius_km"] + margin_km, min_km)
+               for p in places)
+
+
 def merge_shared_sellers(con):
     """Two shops can share one Discogs inventory (e.g. a shop and its annex).
     Read it once: the first store keeps it; a found store that repeats it

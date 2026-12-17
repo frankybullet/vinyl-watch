@@ -184,7 +184,12 @@ def daily(con, settings, site_dir="site", alerts=True, push_file=None):
             log(f"  !! Could not copy {u}'s wantlist from Discogs: {e}")
 
     import crawler
-    statuses = crawler.crawl(con, settings)
+    # Only the places someone looked at in the app lately (and the places of
+    # this run's store searches); every shop if that can't be known.
+    places = areas.looked_places()
+    if places is not None:
+        places += [{"lat": n["lat"], "lon": n["lon"], "radius_km": n["radius_km"]} for n in area_notes]
+    statuses = crawler.crawl(con, settings, places=places)
     matcher.match_all(con, settings)
 
     errors = [k for k, v in statuses.items() if v != "ok"]

@@ -486,11 +486,37 @@ async function runSearch() {
     state.lastResult = data;
     drawPins(data.stores);
     renderResults(data);
+    noteLook();
   } catch (e) {
     if (seq !== searchSeq) return;
     if (e.status === 404) renderNeedSync();
     else renderMessage(e.message, true);
   }
+}
+
+// Tell the site where the app is being used: the daily run reads only the
+// shops in places looked at in the last 3 days (functions/api/looks.js), and
+// a place not being read yet gets a run straight away. Sent once the circle
+// has stayed put for a few seconds, and not again for the same spot for 6 h.
+let lookTimer = null;
+function noteLook() {
+  clearTimeout(lookTimer);
+  if (!state.site || !state.site.area_search || !state.user || !state.point || state.point.source === "default") return;
+  lookTimer = setTimeout(async () => {
+    const c = { lat: state.point.lat, lon: state.point.lon, km: state.radiusKm };
+    const last = JSON.parse(LS.getItem("vw.look") || "null");
+    if (last && Date.now() - last.at < 6 * 3600e3 && VWSearch.distanceKm(c.lat, c.lon, last.lat, last.lon) < 2 && c.km <= last.km) return;
+    try {
+      const r = await api("api/looks", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: state.user, lat: +c.lat.toFixed(4), lon: +c.lon.toFixed(4), radius_km: c.km }) });
+      LS.setItem("vw.look", JSON.stringify({ ...c, at: Date.now() }));
+      if (r.started && $("areaBanner").classList.contains("hidden")) {
+        const label = await placeName(c.lat, c.lon);
+        banner("", `Refreshing the record stores around ${label || "here"}: up-to-date stock in about 30–60 minutes.`, true);
+        setTimeout(() => { if ($("areaBanner").textContent.startsWith("Refreshing")) $("areaBanner").classList.add("hidden"); }, 20000);
+      }
+    } catch { /* not important: the next look will tell */ }
+  }, 4000);
 }
 
 function where() {
