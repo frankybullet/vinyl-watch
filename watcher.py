@@ -434,8 +434,12 @@ def match_catalogue(store, items, wants, settings):
 # Shopify
 # --------------------------------------------------------------------------
 
+SHOPIFY_PAGE_LIMIT = 100   # Shopify refuses page * limit > 25,000 ("Page * Limit exceeds the 25000 limit")
+
+
 def shopify_products(base_url, collection, max_pages):
     base_url = base_url.rstrip("/")
+    max_pages = min(max_pages, SHOPIFY_PAGE_LIMIT)
     path = f"/collections/{collection}/products.json" if collection else "/products.json"
     for page in range(1, max_pages + 1):
         r = polite_get(base_url + path, params={"limit": 250, "page": page},
@@ -479,16 +483,17 @@ def shopify_feed_item(base_url, p):
     }
 
 
-def read_shopify_feed(store, settings):
+def read_shopify_feed(store, settings, handles=None):
     """Read every in-stock product of the store's collections (or whole shop).
-    Returns (items, complete)."""
+    Returns (items, complete). `handles`, if a set, collects every product
+    handle the feed listed (sold out too)."""
     if BROWSER_MODE:
         try:
             polite_get(store["url"].rstrip("/") + "/", max_tries=1)
         except Exception:
             pass
     items, seen, complete = [], set(), True
-    max_pages = int(settings.get("shopify_max_pages", 60))
+    max_pages = min(int(settings.get("shopify_max_pages", 60)), SHOPIFY_PAGE_LIMIT)
     for coll in store.get("collections") or [None]:
         n = 0
         for p in shopify_products(store["url"], coll, max_pages):
@@ -496,6 +501,8 @@ def read_shopify_feed(store, settings):
             if p["id"] in seen:
                 continue
             seen.add(p["id"])
+            if handles is not None and p.get("handle"):
+                handles.add(p["handle"])
             it = shopify_feed_item(store["url"], p)
             if it:
                 it["currency"] = store.get("currency") or "CAD"   # the feed doesn't say

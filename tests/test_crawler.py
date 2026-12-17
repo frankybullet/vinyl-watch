@@ -252,3 +252,26 @@ def test_never_read_first_and_time_budget(monkeypatch):
     monkeypatch.setattr(crawler, "clock", lambda: next(ticks))
     order.clear()
     assert list(crawler.crawl(con, {"crawl_budget_minutes": 60}, force=True)) == ["new"]
+
+
+def test_shopify_feed_limit_then_sitemap_for_the_rest(con, web, monkeypatch):
+    """Shopify's feed stops at 25,000 products (page 100); page 101 is refused
+    with 400. Stop there and check wanted titles beyond it via the sitemap."""
+    monkeypatch.setattr(watcher, "SHOPIFY_PAGE_LIMIT", 1)   # 1 page of 250 stands for 100
+    st = add_shop(con)
+    db.replace_wantlist(con, "me", [{"release_id": 1, "artist": "Gorillaz", "title": "Plastic Beach"},
+                                    {"release_id": 2, "artist": "Madvillain", "title": "Madvillainy"}])
+    page = [shopify_product(i, f"Record {i}") for i in range(1000, 1249)]
+    page.append(shopify_product(500, "Madvillainy", "Madvillain", available=False, handle="madvillainy"))
+    web.routes[f"{SHOP}/products.json?limit=250&page=1"] = {"products": page}
+    web.routes[f"{SHOP}/products.json?limit=250&page=2"] = FakeResponse(400, {"errors": "Page * Limit exceeds the 25000 limit."}, url=SHOP)
+    web.routes[f"{SHOP}/sitemap.xml"] = FakeResponse(200, text=SITEMAP)
+    web.routes[f"{SHOP}/sitemap_products_1.xml?from=1&to=9"] = FakeResponse(200, text=PRODUCTS_XML)
+    web.routes[f"{SHOP}/products/plastic-beach.js"] = {"id": 10, "title": "Plastic Beach", "vendor": "Gorillaz",
+                                                       "available": True, "price": 3500, "type": "Vinyl", "tags": []}
+    assert crawler.crawl_store(con, st, SETTINGS) == "ok"
+    assert not any("page=2" in c for c in web.calls)           # never asks past the limit
+    assert not any("madvillainy.js" in c for c in web.calls)   # the feed already showed it (sold out)
+    items = stock(con, st)
+    assert len(items) == 250 and "product-10" in items
+    assert db.last_crawl(con, st["id"])["complete"] == 0

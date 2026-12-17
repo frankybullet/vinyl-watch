@@ -41,7 +41,7 @@ def wanted_titles(con):
     return {norm(r["title"]) for r in con.execute("SELECT DISTINCT title FROM wantlist")} - {""}
 
 
-def read_shopify_sitemap(con, store, settings):
+def read_shopify_sitemap(con, store, settings, skip=()):
     """Fallback for Shopify stores whose product feed is refused. The sitemap
     lists every product's title but not its stock or price, so only products
     whose title matches someone's wantlist are checked, at most
@@ -52,6 +52,8 @@ def read_shopify_sitemap(con, store, settings):
     titles = {t for t in wanted_titles(con) if len(t) >= 4}
     cands = []
     for handle, text in products.items():
+        if handle in skip:
+            continue
         hay = " " + norm(text + " " + handle.replace("-", " ")) + " "
         if any(f" {t} " in hay for t in titles):
             cands.append(handle)
@@ -91,7 +93,18 @@ def read_store(con, store, settings):
         log(f"  Detected {kind}. You can set `type: {kind}` for this store in stores.yaml.")
     if kind == "shopify":
         try:
-            items, complete = watcher.read_shopify_feed(store, settings)
+            listed = set()
+            items, complete = watcher.read_shopify_feed(store, settings, handles=listed)
+            if not complete:
+                # Shopify's feed stops at 25,000 products. For the rest, check
+                # the sitemap's products whose title someone wants.
+                log(f"  The product feed stops at {len(items):,} in-stock items (Shopify's limit); "
+                    "checking the rest through the sitemap...")
+                try:
+                    extra = read_shopify_sitemap(con, store, settings, skip=listed)
+                    return Result(items + extra.items, False, extra.out_of_stock_keys, how="feed + sitemap")
+                except Exception as e:
+                    log(f"  Sitemap not readable ({e}); keeping the feed's items.")
             return Result(items, complete, how="feed")
         except (watcher.SlowDownError, requests.HTTPError) as e:
             code = getattr(getattr(e, "response", None), "status_code", None)
