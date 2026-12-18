@@ -212,8 +212,8 @@ repository's workflows (Repository access: only vinyl-watch; Permissions →
 Actions: Read and write), add it as the GitHub secret `AREA_GITHUB_TOKEN`, then
 run the workflow once.
 
-Then, in the app: put the search circle on the place (search an address, or move
-the map and tap **Search here**) and tap **Look for record stores in this circle**
+Then, in the app: put the search circle on the place (search an address, or press
+and hold the map there for a second) and tap **Look for record stores in this circle**
 (in the results, or in Options). A banner at the top of the results shows the
 progress; about 15–40 minutes later the new stores are on the map, with a notification if notifications are on. Only usernames on this Vinyl
 Watch can ask, 10 searches a day in all; an area is watched for 30 days after

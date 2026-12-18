@@ -45,8 +45,8 @@
                    padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
   .places button:hover { background: var(--paper); }
 
-  /* "Search here" */
-  #searchArea { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 62px); left: 50%;
+  /* hint: "Press and hold the map…" */
+  #searchArea { pointer-events: none; white-space: nowrap; font-size: 14px; position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 62px); left: 50%;
                 transform: translateX(-50%); z-index: 499; border: 0; border-radius: 999px;
                 background: var(--ink); color: #fff; padding: 10px 18px; font-weight: 600;
                 box-shadow: 0 2px 10px rgba(0,0,0,.25); }
@@ -168,7 +168,7 @@
   </button>
 </div>
 <div id="places" class="places hidden"></div>
-<button id="searchArea" class="hidden">Search here</button>
+<div id="searchArea" class="hidden" role="status">Hold the map to search from a place</div>
 
 <section id="sheet" aria-label="Results and options">
   <div class="grab" id="grab">
@@ -179,7 +179,8 @@
       <button id="radiusLess" class="step" aria-label="Smaller circle">−</button>
       <input id="radiusKm" type="number" inputmode="decimal" min="0.5" max="50" step="0.5" aria-label="Distance in km">
       <button id="radiusMore" class="step" aria-label="Bigger circle">+</button>
-      <span>km</span>
+      <span>km <span id="circleOf">of you</span></span>
+      <button id="clearPin" class="step hidden" title="Remove the pin: search around me" aria-label="Remove the pin and search around me again">✕</button>
     </div>
     <div id="sub"></div>
     <div id="areaBanner" class="hidden" role="status" aria-live="polite"></div>
@@ -211,7 +212,7 @@
       </fieldset>
       <fieldset id="areaBox" class="hidden">
         <legend>Find record stores in a new place</legend>
-        <div class="hint" style="font-size:13px;margin-bottom:8px">Put the circle on any place (search an address, or move the map and tap “Search here”), then tap the button. Vinyl Watch looks for record shops in the circle on OpenStreetMap and reads the ones that sell online. It takes 15–40 minutes: the progress shows at the top of the results, and you'll get a notification when it's done.</div>
+        <div class="hint" style="font-size:13px;margin-bottom:8px">Put the circle on any place (search an address, or press and hold the map there), then tap the button. Vinyl Watch looks for record shops in the circle on OpenStreetMap and reads the ones that sell online. It takes 15–40 minutes: the progress shows at the top of the results, and you'll get a notification when it's done.</div>
         <button id="areaBtn" class="btn">Look for record stores in this circle</button>
         <div id="areaMsg"></div>
       </fieldset>
@@ -338,30 +339,66 @@ function setRadius(k) {
 }
 function updateCircle() {
   const r = state.radiusKm;
+  const src = state.point?.source;
+  $("circleOf").textContent = src === "me" ? "of you" : src === "picked" ? "of the pin" : "";
+  $("clearPin").classList.toggle("hidden", src !== "picked");
   if (!state.point || state.mode !== "circle") { circle.remove(); return; }
   circle.setLatLng([state.point.lat, state.point.lon]).setRadius(r * 1000).addTo(map);
 }
 
-// "Search here" appears when the user drags or zooms the map themselves.
+// Press and hold the map (about a second) to search from that place, with the
+// distance in the "Within [5] km" box. A right-click does the same on a computer.
 let flyingUntil = 0;                       // our own map moves don't count
 function flying(ms = 1500) { flyingUntil = Date.now() + ms; }
-// It moves the search circle to the middle of what you see, sized to fit.
-const offerArea = () => {
-  if (Date.now() <= flyingUntil) return;
-  $("searchArea").classList.remove("hidden");
-};
-map.on("dragend", offerArea);
-map.on("zoomend", offerArea);
-function hideSearchArea() { $("searchArea").classList.add("hidden"); }
-$("searchArea").addEventListener("click", () => {
-  const v = viewArea();   // middle of what you see; the distance stays yours
-  $("searchArea").classList.add("hidden");
-  setPoint(v.lat, v.lon, "picked", { fly: false });
+function searchFrom(lat, lon) {
+  if (navigator.vibrate) navigator.vibrate(30);
+  hideSearchArea();
+  setPoint(lat, lon, "picked", { fly: false });
+  const v = viewArea();
   if (state.radiusKm > v.km * 1.05) fitCircle(0.5);   // zoom out so the whole circle shows
   // A place Vinyl Watch has never looked through: look for its record shops
   // too (one request, then a notification). Known places just search.
   if (state.site && state.site.area_search && state.key && !circleKnown()) requestArea({ auto: true });
-});
+}
+(function longPress() {
+  const box = map.getContainer();
+  let timer = null, start = null, lastFired = 0;
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  const fire = (x, y) => {
+    if (Date.now() - lastFired < 1500) return;   // the touch and the browser's own long-press: once
+    lastFired = Date.now();
+    const r = box.getBoundingClientRect(), ll = map.containerPointToLatLng([x - r.left, y - r.top]);
+    searchFrom(ll.lat, ll.lng);
+  };
+  box.addEventListener("pointerdown", (e) => {
+    if (e.isPrimary === false || e.button > 0 || e.target.closest(".leaflet-marker-icon, .leaflet-control, .leaflet-popup")) return;
+    start = [e.clientX, e.clientY];
+    cancel();
+    timer = setTimeout(() => { timer = null; fire(start[0], start[1]); }, 800);
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (timer && start && Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 10) cancel();   // dragging the map
+  });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) box.addEventListener(ev, cancel);
+  map.on("zoomstart movestart", cancel);
+  box.addEventListener("contextmenu", (e) => {   // right-click, or the browser's long-press
+    e.preventDefault();
+    if (e.target.closest(".leaflet-marker-icon, .leaflet-popup")) return;
+    cancel();
+    fire(e.clientX, e.clientY);
+  });
+})();
+// After moving the map, a hint says how to search elsewhere (the first few times).
+const offerArea = () => {
+  if (Date.now() <= flyingUntil) return;
+  const n = Number(LS.getItem("vw.holdHint") || 0);
+  if (n >= 3) return;
+  LS.setItem("vw.holdHint", n + 1);
+  $("searchArea").classList.remove("hidden");
+  setTimeout(hideSearchArea, 3500);
+};
+map.on("dragend", offerArea);
+function hideSearchArea() { $("searchArea").classList.add("hidden"); }
 // Has this circle been looked through for shops already? Yes if it holds a
 // store we know (hand-listed or found), sits inside an earlier store search,
 // or a search for it is already running.
@@ -531,9 +568,9 @@ function noteLook() {
   }, 4000);
 }
 
-function where() {
-  if (state.mode === "area") return "in this area";
-  return state.point?.source === "me" ? "of you" : "of the pin";   // follows the "Within [5] km" box
+function where() {   // the distance and "of you / of the pin" are in the box above
+  if (state.point?.source !== "default") return "";
+  return $("locate").classList.contains("on") ? "finding your location…" : "your location isn't available: press and hold the map to pick a place";
 }
 
 function renderResults(data) {
@@ -543,7 +580,7 @@ function renderResults(data) {
   $("summary").textContent = data.total
     ? `${data.total} record${data.total > 1 ? "s" : ""} in ${nStores} store${nStores > 1 ? "s" : ""}`
     : "No wantlist records here";
-  $("sub").textContent = `${where()} · ${data.stores.length} store${data.stores.length === 1 ? "" : "s"} searched`;
+  $("sub").textContent = [where(), `${data.stores.length} store${data.stores.length === 1 ? "" : "s"} searched`].filter(Boolean).join(" · ");
   if (data.results.length > 500) data.results = data.results.slice(0, 500);
   if (!data.stores.length) {
     if (searchingHere()) {
@@ -1210,11 +1247,20 @@ function locate({ quiet = false } = {}) {
       $("locate").classList.remove("on");
       if (!quiet) alert(err.code === 1 ? "Location is blocked for this page. Allow it in the browser's site settings, or search an address instead."
                                        : "Couldn't find your location. Search an address instead, or tap the map.");
-      if (!state.point) setPoint(45.5225, -73.58, "default");
+      // No location: the last place picked by hand, else Montréal.
+      if (!state.point || state.point.source === "default") {
+        const last = JSON.parse(LS.getItem("vw.point") || "null");
+        if (last && last.source === "picked") setPoint(last.lat, last.lon, "picked");
+        else if (!state.point) setPoint(45.5225, -73.58, "default");
+      }
     },
     { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
 }
 $("locate").addEventListener("click", () => locate());
+$("clearPin").addEventListener("click", () => {   // remove the pin: back to searching around you
+  LS.removeItem("vw.point");
+  locate();
+});
 
 // ------------------------------------------------------------- start
 (async function start() {
@@ -1256,8 +1302,12 @@ $("locate").addEventListener("click", () => locate());
     setRadius(+hash[3]);
     history.replaceState(null, "", location.pathname);
     setPoint(+hash[1], +hash[2], "picked");
-  } else if (last && last.source === "picked") setPoint(last.lat, last.lon, "picked");
-  else { setPoint(45.5225, -73.58, "default", { fly: true }); locate({ quiet: true }); }
+  } else {
+    // Around you first; until the location comes (or if it can't), the last place picked or Montréal.
+    if (last && last.source === "picked") setPoint(last.lat, last.lon, "default", { fly: true });
+    else setPoint(45.5225, -73.58, "default", { fly: true });
+    locate({ quiet: true });
+  }
 })();
 </script>
 </body>
