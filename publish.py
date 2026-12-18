@@ -7,7 +7,8 @@ The daily run (GitHub Actions, see .github/workflows/crawl.yml):
   write the static site (map page + JSON data) for Cloudflare Pages.
 
 The published site needs no server: web/vwsearch.js does the area search in
-the browser, from data/stores.json and data/users/<name>.json.
+the browser, from data/stores.json and data/u/<key>.json, where <key> is each
+member's private key (members.py): no file or list names the members.
 """
 
 import json
@@ -29,17 +30,42 @@ WEB = ROOT / "web"
 USERS_FILE = ROOT / "users.yaml"
 
 
-def site_users(path=None):
-    """Discogs usernames to match daily and publish: users.yaml plus $DISCOGS_USERNAME."""
+def site_users(path=None, extra=()):
+    """Discogs usernames to match daily and publish: $DISCOGS_USERNAME, the
+    members who joined through the app (extra), and users.yaml (older setup)."""
     path = path or USERS_FILE
     users = []
     if Path(path).exists():
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
         users = [str(u).strip() for u in data.get("users") or [] if str(u).strip()]
+    for u in extra:
+        if u and u.lower() not in {x.lower() for x in users}:
+            users.append(u)
     owner = os.environ.get("DISCOGS_USERNAME", "").strip()
     if owner and owner.lower() not in {u.lower() for u in users}:
         users.insert(0, owner)
     return users
+
+
+def user_keys(users, keys=None):
+    """{username: key} for the users whose results get published. keys: from
+    members.members(). Without VW_SECRET (a local preview, not the real site)
+    a user with no key is published under their username, as before."""
+    keys = {u.lower(): k for u, k in (keys or {}).items()}
+    out = {}
+    for u in users:
+        k = keys.get(u.lower())
+        if not k and not os.environ.get("VW_SECRET"):
+            k = u.lower()
+        if k:
+            out[u] = k
+    return out
+
+
+def who(u, owner=None):
+    """How the public run log names a user: never by their username."""
+    owner = owner if owner is not None else os.environ.get("DISCOGS_USERNAME", "")
+    return "the owner" if owner and u.lower() == owner.strip().lower() else "a member"
 
 
 def user_matches(con, username):
@@ -69,12 +95,14 @@ def _write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
-def export_site(con, outdir, users):
-    """Write the static site into outdir (replacing it)."""
+def export_site(con, outdir, users, keys=None):
+    """Write the static site into outdir (replacing it). keys: {username: private
+    key} (see user_keys); each user's results go to data/u/<key>.json."""
     out = Path(outdir)
     if out.exists():
         shutil.rmtree(out)
-    (out / "data" / "users").mkdir(parents=True)
+    (out / "data" / "u").mkdir(parents=True)
+    keys = user_keys(users, keys)
     shutil.copy(WEB / "map.html", out / "index.html")
     for name in ("vwsearch.js", "sw.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
                  "apple-touch-icon.png"):
@@ -91,11 +119,11 @@ def export_site(con, outdir, users):
         del s["id"]
     _write_json(out / "data" / "stores.json", stores)
     published = []
-    for u in users:
+    for u, key in keys.items():
         w = con.execute("SELECT COUNT(*), MAX(synced_at) FROM wantlist WHERE username = ?", (u,)).fetchone()
         if not w[0]:
             continue
-        _write_json(out / "data" / "users" / f"{u.lower()}.json",
+        _write_json(out / "data" / "u" / f"{key}.json",
                     {"user": u, "wantlist_size": w[0], "synced_at": w[1], "matches": user_matches(con, u),
                      # for the "other sellers on Discogs" links (wantlists are public on Discogs)
                      "wants": [dict(r) for r in con.execute(
@@ -103,8 +131,7 @@ def export_site(con, outdir, users):
                          "ORDER BY artist, title", (u,))]})
         published.append(u)
     _write_json(out / "data" / "site.json", {
-        "version": watcher.VERSION, "generated_at": db.now_iso(), "users": published,
-        "default_user": published[0] if published else "",
+        "version": watcher.VERSION, "generated_at": db.now_iso(), "members_only": True,
         "default_center": {"lat": 45.5225, "lon": -73.5800},
         "push_public_key": push.public_key(), "area_search": True,
         # places already looked through for shops (the app only starts a new
@@ -161,8 +188,15 @@ def notify(new, errors=()):
 def daily(con, settings, site_dir="site", alerts=True, push_file=None):
     """push_file: where to queue each user's new matches for app notifications,
     sent by `vinyl.py push-send` once the updated site is published."""
-    users = site_users()
+    import members
+    cf = push.Cloudflare()
+    ns = members.namespace(cf)
+    if ns:
+        members.ensure_owner(cf, ns, now=db.now_iso())
+    keys = members.members(cf, ns) if ns else {}
+    users = site_users(extra=list(keys))
     owner = os.environ.get("DISCOGS_USERNAME", "").strip()
+    log(f"{len(users)} member(s).")
     before = {u: match_keys(con, u) for u in users}
 
     import areas
@@ -179,9 +213,9 @@ def daily(con, settings, site_dir="site", alerts=True, push_file=None):
     for u in users:
         try:
             n = matcher.sync_wantlist(con, u)
-            log(f"Wantlist of {u}: {n} records.")
+            log(f"Wantlist of {who(u, owner)}: {n} records.")
         except Exception as e:   # keep yesterday's copy of that wantlist
-            log(f"  !! Could not copy {u}'s wantlist from Discogs: {e}")
+            log(f"  !! Could not copy the wantlist of {who(u, owner)} from Discogs: {str(e).replace(u, '…')}")
 
     import crawler
     # Only the places someone looked at in the app lately (and the places of
@@ -196,7 +230,7 @@ def daily(con, settings, site_dir="site", alerts=True, push_file=None):
     new_by_user = {}
     for u in users:
         new = alert_dicts(con, u, match_keys(con, u) - before.get(u, set()))
-        log(f"{len(new)} new match(es) for {u}.")
+        log(f"{len(new)} new match(es) for {who(u, owner)}.")
         if new:
             new_by_user[u] = new
     if owner and alerts:
@@ -208,8 +242,8 @@ def daily(con, settings, site_dir="site", alerts=True, push_file=None):
         Path(push_file).parent.mkdir(parents=True, exist_ok=True)
         Path(push_file).write_text(json.dumps({"matches": new_by_user, "areas": area_notes}, ensure_ascii=False),
                                    encoding="utf-8")
-    published = export_site(con, site_dir, users)
-    log(f"Site written to {site_dir}/ for {', '.join(published) or 'nobody'}.")
+    published = export_site(con, site_dir, users, keys)
+    log(f"Site written to {site_dir}/ for {len(published)} member(s).")
     if errors:
         log(f"Not read this time: {', '.join(errors)}")
     return {"crawled": statuses, "published": published, "new": new_by_user}

@@ -484,7 +484,7 @@ def process_requests(con, settings, cf=None, now=None):
             continue
         try:
             lat, lon, radius = float(rec["lat"]), float(rec["lon"]), float(rec["radius_km"])
-            log(f"Area search requested: {rec.get('label') or f'{lat:.3f}, {lon:.3f}'} ({radius:g} km)")
+            log(f"Store search requested ({radius:g} km).")   # the place isn't named in the public log
             cf.put(ns, key, {**rec, "status": "searching"})
             res = discover(con, lat, lon, radius, settings, area_id=rec.get("id"),
                            label=rec.get("label") or None, requested_by=rec.get("user"), now=now)

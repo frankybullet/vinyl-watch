@@ -1,11 +1,11 @@
 /*
  * Cloudflare Pages Function: /api/areas  ("Find record stores here" in the app)
- *   POST {user, lat, lon, radius_km, label?} -> queue an area search, start the workflow
+ *   POST {user, key, lat, lon, radius_km, label?} -> queue an area search, start the workflow
  *   GET  ?id=...                            -> how that search is going
  *
  * Requests wait in the KV store bound as SUBS (key "area:<id>"); the workflow
- * handles them (areas.py). No access code: only Discogs usernames this site
- * publishes may ask, and everyone together gets DAILY_LIMIT searches a day.
+ * handles them (areas.py). Only members may ask (username + private key, see
+ * members.py), and everyone together gets DAILY_LIMIT searches a day.
  * To start the workflow straight away it needs GITHUB_TOKEN (a fine-grained
  * token that may only run this repository's workflows) and the GITHUB_REPO
  * variable; without them requests wait for the next daily run.
@@ -14,6 +14,14 @@ const DAILY_LIMIT = 10;           // area searches per day, for everyone togethe
 const MAX_RADIUS_KM = 25;
 const USER = /^[A-Za-z0-9._-]{1,64}$/;
 const ID = /^[a-f0-9]{16}$/;
+const HEX32 = /^[a-f0-9]{32}$/;
+// A member of this Vinyl Watch: their username and private key (see members.py).
+async function isMember(env, user, key) {
+  if (typeof user !== "string" || !USER.test(user) || typeof key !== "string" || !HEX32.test(key)) return false;
+  const raw = await env.SUBS.get("member:" + user.toLowerCase());
+  if (!raw) return false;
+  try { return JSON.parse(raw).token === key; } catch { return false; }
+}
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -29,9 +37,7 @@ export async function onRequestPost({ request, env }) {
   const b = await readBody(request);
   if (!b) return bad("expected JSON");
   if (typeof b.user !== "string" || !USER.test(b.user)) return bad("enter your Discogs username first (Options)");
-  const site = await env.ASSETS.fetch(new URL("/data/site.json", request.url)).then((r) => r.json()).catch(() => null);
-  const users = ((site && site.users) || []).map((u) => String(u).toLowerCase());
-  if (!users.includes(b.user.toLowerCase())) return bad("only people on this Vinyl Watch can look for new stores", 403);
+  if (!(await isMember(env, b.user, b.key))) return bad("only members of this Vinyl Watch can look for new stores", 403);
   const lat = Number(b.lat), lon = Number(b.lon), radius = Number(b.radius_km);
   if (!Number.isFinite(lat) || Math.abs(lat) > 85 || !Number.isFinite(lon) || Math.abs(lon) > 180) {
     return bad("not a valid place");

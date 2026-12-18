@@ -23,14 +23,14 @@ def test_export_site(tmp_path):
     published = publish.export_site(con, out, ["me", "nobody-matched", "unknown"])
     assert published == ["me", "nobody-matched"]          # unknown has no wantlist: skipped
     for f in ("index.html", "vwsearch.js", "manifest.webmanifest", "icon.svg", "_headers",
-              "data/site.json", "data/stores.json", "data/users/me.json"):
+              "data/site.json", "data/stores.json", "data/u/me.json"):
         assert (out / f).exists(), f
     site = json.loads((out / "data/site.json").read_text())
-    assert site["users"] == published and site["default_user"] == "me"
-    me = json.loads((out / "data/users/me.json").read_text())
+    assert "users" not in site and "default_user" not in site and site["members_only"]   # no member list
+    me = json.loads((out / "data/u/me.json").read_text())
     assert me["wantlist_size"] == 2 and len(me["matches"]) == 7
     assert {"store", "kind", "record", "listing"} <= set(me["matches"][0])
-    assert json.loads((out / "data/users/nobody-matched.json").read_text())["matches"] == []
+    assert json.loads((out / "data/u/nobody-matched.json").read_text())["matches"] == []
     stores = json.loads((out / "data/stores.json").read_text())
     assert {s["slug"] for s in stores} == {"near", "mid", "far", "across", "pinonly"} and all("id" not in s for s in stores)
 
@@ -40,7 +40,7 @@ def test_export_leaves_out_sold_items_and_disabled_stores(tmp_path):
     db.save_catalogue(con, ids["far"], [])
     db.upsert_store(con, "across", enabled=False)
     publish.export_site(con, tmp_path / "s", ["me"])
-    me = json.loads((tmp_path / "s/data/users/me.json").read_text())
+    me = json.loads((tmp_path / "s/data/u/me.json").read_text())
     assert {m["store"] for m in me["matches"]} == {"near", "mid"}
 
 
@@ -87,7 +87,7 @@ def test_browser_search_agrees_with_python(tmp_path):
     con, _ = build()
     publish.export_site(con, tmp_path / "site", ["me"])
     stores = json.loads((tmp_path / "site/data/stores.json").read_text())
-    matches = json.loads((tmp_path / "site/data/users/me.json").read_text())["matches"]
+    matches = json.loads((tmp_path / "site/data/u/me.json").read_text())["matches"]
     script = tmp_path / "run.js"
     script.write_text(
         "const S = require(process.argv[2]);\n"
@@ -135,7 +135,7 @@ def test_daily_routine(tmp_path, monkeypatch):
     (new, errors), = sent
     assert [(m["store"], m["want"]["title"], m["price"]) for m in new] == [("Far", "Plastic Beach", "25.00 $")]
     assert errors == ["across"]
-    me = json.loads((tmp_path / "site/data/users/me.json").read_text())
+    me = json.loads((tmp_path / "site/data/u/me.json").read_text())
     assert len(me["matches"]) == 8
 
 
@@ -160,3 +160,22 @@ def test_workflow_files_parse():
     assert "schedule" not in on_old            # the old checker no longer reads the stores on a timer
     on_new = crawl.get("on", crawl.get(True))
     assert "schedule" in on_new and "workflow_dispatch" in on_new
+
+
+def test_export_uses_private_keys(tmp_path, monkeypatch):
+    """On the real site (VW_SECRET set) results are only at data/u/<key>.json;
+    a user without a key isn't published at all."""
+    monkeypatch.setenv("VW_SECRET", "s3cret")
+    con, _ = build()
+    db.replace_wantlist(con, "friend", [{"release_id": 9, "artist": "X", "title": "Nothing"}])
+    out = tmp_path / "site"
+    published = publish.export_site(con, out, ["me", "friend"], keys={"Me": "a" * 32})
+    assert published == ["me"]
+    assert sorted(p.name for p in (out / "data/u").iterdir()) == ["a" * 32 + ".json"]
+    site = json.loads((out / "data/site.json").read_text())
+    assert not {"users", "default_user"} & set(site)
+
+
+def test_run_log_never_names_users():
+    assert publish.who("me", owner="Me") == "the owner"
+    assert publish.who("friend", owner="Me") == "a member"

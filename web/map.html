@@ -198,6 +198,16 @@
           <button id="sync" class="btn">Load wantlist</button>
         </div>
         <div class="hint" id="syncMsg">Copies your wantlist from Discogs (public wantlists only).</div>
+        <div id="joinBox" class="hidden" style="margin-top:8px">
+          <input id="joinNote" type="text" maxlength="140" placeholder="A word for the owner: who are you?" style="width:100%;box-sizing:border-box">
+          <button id="joinBtn" class="btn" style="margin-top:8px">Ask to join</button>
+        </div>
+        <div id="memberBox" class="hint hidden" style="margin-top:6px"><span id="memberMsg"></span> ·
+          <a href="#" id="signOut">Sign out of this phone</a></div>
+      </fieldset>
+      <fieldset id="requestsBox" class="hidden">
+        <legend>Requests to join</legend>
+        <div id="requestsList"></div>
       </fieldset>
       <fieldset id="areaBox" class="hidden">
         <legend>Find record stores in a new place</legend>
@@ -239,12 +249,14 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   user: LS.getItem("vw.user") || "",
+  key: LS.getItem("vw.key") || "",   // static site: this phone's private member key (members.py)
+  admin: false,
   point: null,                 // {lat, lon, source: "me" | "picked" | "default"}
   mode: "circle",              // "circle" (point + radius) or "area" (visible map)
   radiusKm: Number(LS.getItem("vw.radiusKm")) || 5,
   stores: [], storeMarkers: {}, lastBbox: null, selected: null, searching: false,
   site: null,                  // published static site: data/site.json (null = local app with /api/v2)
-  userData: {},                // static mode: user (lowercase) -> data/users/<user>.json
+  userData: {},                // static mode: key -> data/u/<key>.json
 };
 
 // ------------------------------------------------------------- helpers
@@ -348,7 +360,7 @@ $("searchArea").addEventListener("click", () => {
   if (state.radiusKm > v.km * 1.05) fitCircle(0.5);   // zoom out so the whole circle shows
   // A place Vinyl Watch has never looked through: look for its record shops
   // too (one request, then a notification). Known places just search.
-  if (state.site && state.site.area_search && state.user && !circleKnown()) requestArea({ auto: true });
+  if (state.site && state.site.area_search && state.key && !circleKnown()) requestArea({ auto: true });
 });
 // Has this circle been looked through for shops already? Yes if it holds a
 // store we know (hand-listed or found), sits inside an earlier store search,
@@ -461,9 +473,9 @@ function params(o) {
 
 // Static site: the user's published matches, searched in the browser.
 async function staticSearch(o) {
-  const key = state.user.toLowerCase();
+  const key = state.key;
   if (!state.userData[key]) {
-    const r = await fetch(`data/users/${encodeURIComponent(key)}.json`, { cache: "no-cache" });
+    const r = await fetch(`data/u/${encodeURIComponent(key)}.json`, { cache: "no-cache" });
     if (r.status === 404) { const e = new Error("not published"); e.status = 404; throw e; }
     if (!r.ok) throw new Error(`couldn't load the results (${r.status})`);
     state.userData[key] = await r.json();
@@ -473,7 +485,7 @@ async function staticSearch(o) {
 
 let searchSeq = 0;
 async function runSearch() {
-  if (!state.user) { renderNeedUser(); drawPins([]); return; }
+  if (state.site ? !state.key : !state.user) { renderNeedUser(); drawPins([]); return; }
   const kinds = document.querySelectorAll("input[name=kind]:checked").length;
   const types = document.querySelectorAll("input[name=stype]:checked").length;
   if (!kinds || !types) { renderMessage("Tick at least one match type and one kind of store in Options."); drawPins([]); return; }
@@ -501,14 +513,14 @@ async function runSearch() {
 let lookTimer = null;
 function noteLook() {
   clearTimeout(lookTimer);
-  if (!state.site || !state.site.area_search || !state.user || !state.point || state.point.source === "default") return;
+  if (!state.site || !state.site.area_search || !state.key || !state.point || state.point.source === "default") return;
   lookTimer = setTimeout(async () => {
     const c = { lat: state.point.lat, lon: state.point.lon, km: state.radiusKm };
     const last = JSON.parse(LS.getItem("vw.look") || "null");
     if (last && Date.now() - last.at < 6 * 3600e3 && VWSearch.distanceKm(c.lat, c.lon, last.lat, last.lon) < 2 && c.km <= last.km) return;
     try {
       const r = await api("api/looks", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user: state.user, lat: +c.lat.toFixed(4), lon: +c.lon.toFixed(4), radius_km: c.km }) });
+        body: JSON.stringify({ user: state.user, key: state.key, lat: +c.lat.toFixed(4), lon: +c.lon.toFixed(4), radius_km: c.km }) });
       LS.setItem("vw.look", JSON.stringify({ ...c, at: Date.now() }));
       if (r.started && $("areaBanner").classList.contains("hidden")) {
         const label = await placeName(c.lat, c.lon);
@@ -582,7 +594,7 @@ async function countryAt(lat, lon) {
   return c;
 }
 async function userWants() {
-  const key = state.user.toLowerCase();
+  const key = state.site ? state.key : state.user.toLowerCase();
   if (state.site) return (state.userData[key] && state.userData[key].wants) || [];
   state.wants = state.wants || {};
   if (!state.wants[key]) state.wants[key] = (await api(`/api/v2/wantlist/${encodeURIComponent(state.user)}`)).wants;
@@ -677,7 +689,7 @@ function findCard(lead, primary) {
       state.radiusKm > AREA_MAX_KM ? " (25 km at most)" : "", ". Takes 15–40 minutes; you'll get a notification."));
 }
 async function requestArea({ auto = false } = {}) {
-  if (!state.user) { showTab("options"); $("user").focus(); banner("failed", "Enter your Discogs username first, then try again."); return; }
+  if (!state.key) { showTab("options"); $("user").focus(); banner("failed", "Join this Vinyl Watch first (Options), then try again."); return; }
   const v = findCircle();
   showTab("results");
   banner("", "Asking…", true);
@@ -685,7 +697,7 @@ async function requestArea({ auto = false } = {}) {
     const label = await placeName(v.lat, v.lon);
     if (auto) banner("", `No record stores known around ${label || "here"} yet: looking for them…`, true);
     const r = await api("api/areas", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user: state.user, lat: +v.lat.toFixed(5), lon: +v.lon.toFixed(5), radius_km: +v.km.toFixed(2), label }) });
+      body: JSON.stringify({ user: state.user, key: state.key, lat: +v.lat.toFixed(5), lon: +v.lon.toFixed(5), radius_km: +v.km.toFixed(2), label }) });
     saveAreaRequests([...areaRequests(), { id: r.id, at: Date.now(), lat: v.lat, lon: v.lon, km: v.km, label, status: "queued", started: r.started }]);
     if (sheetState === "peek") setSheet("half");
     showAreaRequests();
@@ -794,17 +806,23 @@ function renderMessage(msg, isErr = false) {
 function renderNeedUser() {
   $("summary").textContent = "Vinyl Watch";
   $("sub").textContent = "Records from your Discogs wantlist, in stores near you";
-  $("results").replaceChildren(el("div", { class: "empty" }, "Enter your Discogs username in ",
-    el("a", { href: "#", onclick: (e) => { e.preventDefault(); showTab("options"); $("user").focus(); } }, "Options"),
-    " to start."));
+  const opts = el("a", { href: "#", onclick: (e) => { e.preventDefault(); showTab("options"); $("user").focus(); } }, "Options");
+  if (!state.site) {
+    $("results").replaceChildren(el("div", { class: "empty" }, "Enter your Discogs username in ", opts, " to start."));
+    return;
+  }
+  const asked = JSON.parse(LS.getItem("vw.join") || "null");
+  $("results").replaceChildren(el("div", { class: "empty" }, asked
+    ? [`Your request to join (${asked.user}) is waiting for the owner's answer.`, el("br"), "You'll be in as soon as they accept: come back later."]
+    : ["Vinyl Watch is shared among friends. To see your records, ask to join in ", opts, "."]));
 }
 function renderNeedSync() {
   if (state.site) {
-    $("summary").textContent = "Not on this Vinyl Watch yet";
+    $("summary").textContent = "Almost there";
     $("sub").textContent = "";
     $("results").replaceChildren(el("div", { class: "empty" },
-      `${state.user}'s wantlist isn't checked here yet.`, el("br"),
-      "Ask the owner to add the username; it then appears after the next daily update."));
+      "You're in! Your wantlist is being copied from Discogs.", el("br"),
+      "Your records show up here after the next update, usually within the hour."));
     return;
   }
   $("summary").textContent = "Wantlist not loaded yet";
@@ -853,6 +871,7 @@ $("showOffline").addEventListener("change", () => {
 $("maxPrice").value = LS.getItem("vw.maxPrice") || "";
 $("maxPrice").addEventListener("input", () => { LS.setItem("vw.maxPrice", $("maxPrice").value); debouncedSearch(); });
 $("user").addEventListener("change", async () => {
+  if (state.site) return;   // static site: the username is set by joining
   state.user = $("user").value.trim();
   LS.setItem("vw.user", state.user);
   runSearch();
@@ -886,6 +905,129 @@ async function syncWantlist() {
   }
 }
 $("sync").addEventListener("click", syncWantlist);
+
+// ------------------------------------------------------------- members (static site only)
+// Friends ask to join with their Discogs username; the owner accepts or
+// declines (functions/api/join.js). Once accepted, this phone keeps a private
+// key: it opens the member's results (data/u/<key>.json) and signs their requests.
+function setupMembers() {
+  $("sync").classList.add("hidden");
+  if (state.key) {
+    $("user").value = state.user;
+    $("user").readOnly = true;
+    $("joinBox").classList.add("hidden");
+    $("memberBox").classList.remove("hidden");
+    $("memberMsg").textContent = `Signed in as ${state.user}. Your wantlist is copied from Discogs every day`
+      + (state.site.generated_at ? ` (last update ${ago(state.site.generated_at).replace("read ", "")})` : "") + ".";
+    $("syncMsg").textContent = "";
+    checkMe();
+    return;
+  }
+  $("user").readOnly = false;
+  $("memberBox").classList.add("hidden");
+  $("joinBox").classList.remove("hidden");
+  const asked = JSON.parse(LS.getItem("vw.join") || "null");
+  if (asked) $("user").value = asked.user;
+  $("syncMsg").classList.remove("err");
+  $("syncMsg").textContent = asked
+    ? `Request sent for ${asked.user}: you'll be in as soon as the owner accepts. You can close the app meanwhile.`
+    : "Vinyl Watch is shared among friends. Ask to join with your Discogs username (your wantlist must be public on Discogs): the owner gets your request, and you're in once they accept.";
+  $("joinBtn").textContent = asked ? "Ask again" : "Ask to join";
+  if (asked) pollJoin();
+}
+async function askJoin() {
+  const user = $("user").value.trim();
+  if (!user) { $("user").focus(); return; }
+  $("joinBtn").disabled = true;
+  try {
+    const r = await api("api/join", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user, note: $("joinNote").value.trim() }) });
+    LS.setItem("vw.join", JSON.stringify({ user: r.user || user, claim: r.claim }));
+    state.user = r.user || user;
+    LS.setItem("vw.user", state.user);
+    setupMembers();
+    runSearch();
+  } catch (e) {
+    $("syncMsg").textContent = e.message;
+    $("syncMsg").classList.add("err");
+  }
+  $("joinBtn").disabled = false;
+}
+$("joinBtn").addEventListener("click", askJoin);
+let joinTimer = null;
+async function pollJoin() {
+  clearTimeout(joinTimer);
+  const asked = JSON.parse(LS.getItem("vw.join") || "null");
+  if (!asked || state.key) return;
+  try {
+    const r = await api(`api/join?user=${encodeURIComponent(asked.user)}&claim=${encodeURIComponent(asked.claim)}`);
+    if (r.status === "approved" && r.key) {
+      LS.removeItem("vw.join");
+      state.key = r.key; state.user = r.user || asked.user; state.userData = {};
+      LS.setItem("vw.key", state.key); LS.setItem("vw.user", state.user);
+      setupMembers();
+      banner("done", "The owner accepted your request: welcome! Turn on notifications in Options to hear about new records.");
+      runSearch();
+      return;
+    }
+    if (r.status === "declined" || r.status === "unknown") {
+      LS.removeItem("vw.join");
+      setupMembers();
+      $("syncMsg").textContent = r.status === "declined" ? "The owner declined the request." : "That request has expired: ask again.";
+      runSearch();
+      return;
+    }
+  } catch { /* try again later */ }
+  joinTimer = setTimeout(pollJoin, 30000);
+}
+async function checkMe() {
+  try {
+    const r = await api(`api/join?user=${encodeURIComponent(state.user)}&key=${encodeURIComponent(state.key)}`);
+    if (!r.member) {   // this key no longer works
+      LS.removeItem("vw.key"); state.key = "";
+      setupMembers(); runSearch();
+      return;
+    }
+    state.admin = !!r.admin;
+    if (state.admin) renderRequests(r.requests || []);
+  } catch { /* offline: keep going */ }
+}
+function renderRequests(list) {
+  $("requestsBox").classList.remove("hidden");
+  const answer = async (target, action, btns) => {
+    btns.forEach((b) => { b.disabled = true; });
+    try {
+      await api("api/join", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: state.user, key: state.key, action, target }) });
+    } catch (e) { alert(e.message); }
+    checkMe();
+  };
+  $("requestsList").replaceChildren(...(list.length ? list.map((q) => {
+    const yes = el("button", { class: "popbtn", style: "margin:0" }, "Accept");
+    const no = el("button", { class: "popbtn", style: "margin:0;background:#fff;color:inherit;border:1px solid var(--line)" }, "Decline");
+    yes.onclick = () => answer(q.user, "accept", [yes, no]);
+    no.onclick = () => answer(q.user, "decline", [yes, no]);
+    return el("div", { class: "areaReq", style: "padding:8px 0" },
+      el("b", {}, q.user), q.note ? ` — “${q.note}”` : "", el("span", { class: "hint" }, ` · ${ago(q.at).replace("read ", "asked ")}`),
+      el("div", { style: "display:flex;gap:8px;margin-top:6px" }, yes, no));
+  }) : [el("div", { class: "hint" }, "No requests waiting. When a friend asks to join, you get a notification and they show up here.")]));
+}
+$("signOut").addEventListener("click", (e) => {
+  e.preventDefault();
+  if (!confirm("Sign out of Vinyl Watch on this phone? To come back you'll need to ask to join again.")) return;
+  for (const k of ["vw.key", "vw.user", "vw.join", "vw.look"]) LS.removeItem(k);
+  location.reload();
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state.site) { pollJoin(); if (state.key) checkMe(); } });
+// "#requests" (the owner's join notification): open the list, also when the app is already open.
+function openRequests() {
+  showTab("options"); setSheet("full");
+  if (state.key) checkMe();
+  setTimeout(() => $("requestsBox").scrollIntoView(), 600);
+}
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#requests") { history.replaceState(null, "", location.pathname); openRequests(); }
+});
 
 // ------------------------------------------------------------- notifications (static site only)
 // The daily run sends each user's new matches to the phones that turned this on
@@ -931,12 +1073,12 @@ async function showNotifState() {
 
 async function saveSub(sub) {
   await api("api/subscribe", { method: "POST", headers: { "Content-Type": "application/json" },
-                               body: JSON.stringify({ user: state.user, subscription: sub.toJSON() }) });
+                               body: JSON.stringify({ user: state.user, key: state.key, subscription: sub.toJSON() }) });
 }
 
 async function notifOn() {
   const btn = $("notifBtn"), msg = $("notifMsg");
-  if (!state.user) { msg.textContent = "Enter your Discogs username first."; return; }
+  if (!state.key) { msg.textContent = "Join this Vinyl Watch first (above)."; return; }
   btn.disabled = true;
   try {
     // Ask straight away: iPhone only shows the question right after a tap.
@@ -1076,6 +1218,15 @@ $("locate").addEventListener("click", () => locate());
 
 // ------------------------------------------------------------- start
 (async function start() {
+  // The owner's sign-in link: "#key=…&user=…" (given once; kept on this phone).
+  const own = /^#key=([a-f0-9]{32})&user=([A-Za-z0-9._-]{1,64})$/.exec(location.hash);
+  if (own) {
+    state.key = own[1]; state.user = own[2];
+    LS.setItem("vw.key", state.key); LS.setItem("vw.user", state.user); LS.removeItem("vw.join");
+    history.replaceState(null, "", location.pathname);
+  }
+  const wantRequests = location.hash === "#requests";
+  if (wantRequests) history.replaceState(null, "", location.pathname);
   updateCircle();
   try {
     let cfg;
@@ -1083,8 +1234,7 @@ $("locate").addEventListener("click", () => locate());
     if (site) {
       state.site = cfg = site;
       state.stores = await fetch("data/stores.json", { cache: "no-cache" }).then((r) => r.json());
-      $("sync").classList.add("hidden");
-      $("syncMsg").textContent = `Wantlists are refreshed every day (last update ${ago(site.generated_at).replace("read ", "")}).`;
+      setupMembers();
     } else {
       const st = await api("/api/v2/stores");
       cfg = await api("/api/v2/config");
@@ -1098,6 +1248,7 @@ $("locate").addEventListener("click", () => locate());
   drawPins([]);
   setupPush();
   setupAreas();
+  if (wantRequests) openRequests();
   // A link to a place ("#@lat,lon,km", e.g. from a notification), the last place, or the device's location.
   const hash = /^#@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(location.hash);
   const last = JSON.parse(LS.getItem("vw.point") || "null");

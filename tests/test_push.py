@@ -185,19 +185,23 @@ def test_secret_files_are_never_committed():
 SUBSCRIBE_TEST = r"""
 const mod = await import(process.argv[2]);
 const store = new Map();
-const env = { SUBS: { put: async (k, v) => store.set(k, v), delete: async (k) => store.delete(k) },
-              ASSETS: { fetch: async () => new Response(JSON.stringify({ users: ["Me"] })) } };
+const members = new Map([["member:me", JSON.stringify({ user: "Me", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })]]);
+const env = { SUBS: { put: async (k, v) => store.set(k, v), delete: async (k) => store.delete(k),
+                      get: async (k) => members.get(k) ?? store.get(k) ?? null } };
+const KEY = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const req = (method, body) => new Request("https://vinyl-watch.pages.dev/api/subscribe",
   { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const sub = { endpoint: "https://web.push.apple.com/QGx1", keys: { p256dh: "BPlo-_abc", auth: "k9_-x" } };
 const out = [];
 const post = async (b) => { const r = await mod.onRequestPost({ request: req("POST", b), env }); out.push(r.status); };
-await post({ user: "me", subscription: sub });                                       // ok
-await post({ user: "stranger", subscription: sub });                                 // not published
-await post({ user: "me", subscription: { ...sub, endpoint: "https://evil.example/x" } });  // not a push service
-await post({ user: "me", subscription: { ...sub, endpoint: "http://web.push.apple.com/x" } }); // not https
-await post({ user: "me; drop", subscription: sub });                                 // bad username
-await post({ user: "me", subscription: { endpoint: sub.endpoint, keys: { p256dh: "<b>", auth: "x" } } });
+await post({ user: "me", key: KEY, subscription: sub });                             // ok
+await post({ user: "stranger", key: KEY, subscription: sub });                       // not a member
+await post({ user: "me", key: "b".repeat(32), subscription: sub });                  // wrong key
+await post({ user: "me", subscription: sub });                                       // no key
+await post({ user: "me", key: KEY, subscription: { ...sub, endpoint: "https://evil.example/x" } });  // not a push service
+await post({ user: "me", key: KEY, subscription: { ...sub, endpoint: "http://web.push.apple.com/x" } }); // not https
+await post({ user: "me; drop", key: KEY, subscription: sub });                                 // bad username
+await post({ user: "me", key: KEY, subscription: { endpoint: sub.endpoint, keys: { p256dh: "<b>", auth: "x" } } });
 out.push(store.size, JSON.parse([...store.values()][0]).user);
 const d = await mod.onRequestDelete({ request: req("DELETE", { endpoint: sub.endpoint }), env });
 out.push(d.status, store.size);
@@ -214,7 +218,7 @@ def test_subscribe_function(tmp_path):
     t = tmp_path / "t.mjs"
     t.write_text(SUBSCRIBE_TEST)
     out = subprocess.run([NODE, str(t), mod.as_uri()], capture_output=True, text=True, check=True)
-    assert json.loads(out.stdout) == [200, 404, 400, 400, 400, 400, 1, "me", 200, 0, 503]
+    assert json.loads(out.stdout) == [200, 403, 403, 403, 400, 400, 400, 400, 1, "me", 200, 0, 503]
 
 
 def test_daily_queues_new_matches_per_user(tmp_path, monkeypatch):

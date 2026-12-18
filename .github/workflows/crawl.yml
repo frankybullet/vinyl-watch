@@ -19,16 +19,43 @@ on:
         description: "Also send a test notification to every phone that turned notifications on"
         type: boolean
         default: false
+      task:
+        description: "Leave empty. (\"joins\": only tell the owner about new requests to join; started by the app)"
+        type: string
+        default: ""
 
 permissions:
   contents: write         # to save the database on the "database" release
 
-concurrency:
-  group: daily-crawl
-  cancel-in-progress: false
-
 jobs:
+  # Someone asked to join (functions/api/join.js): notify the owner's phone
+  # straight away, without waiting for a crawl that may be running.
+  joins:
+    if: inputs.task == 'joins'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: joins
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-push.txt
+      - name: Tell the owner
+        env:
+          DISCOGS_USERNAME: ${{ secrets.DISCOGS_USERNAME }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: python vinyl.py joins-notify
+
   crawl:
+    if: inputs.task != 'joins'
+    concurrency:
+      group: daily-crawl
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 330     # the crawl stops itself earlier (crawl_budget_minutes in stores.yaml)
     env:
@@ -42,14 +69,23 @@ jobs:
 
       - run: pip install -r requirements.txt -r requirements-push.txt
 
+      # The repository is public, so the saved database (wantlists, matches) is
+      # encrypted with the VW_SECRET secret; only these runs can read it.
       - name: Get the database from the last run
+        env:
+          VW_SECRET: ${{ secrets.VW_SECRET }}
         run: |
           mkdir -p data
-          if gh release view database > /dev/null 2>&1; then
-            gh release download database --pattern vinyl.db.gz --dir data
+          if ! gh release view database > /dev/null 2>&1; then
+            echo "No saved database yet: starting a fresh one (expect a big first alert)."
+          elif gh release view database --json assets -q '.assets[].name' | grep -qx vinyl.db.gz.enc; then
+            gh release download database --pattern vinyl.db.gz.enc --dir data
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:VW_SECRET \
+              -in data/vinyl.db.gz.enc -out data/vinyl.db.gz
             gunzip -f data/vinyl.db.gz
           else
-            echo "No saved database yet: starting a fresh one (expect a big first alert)."
+            gh release download database --pattern vinyl.db.gz --dir data   # before encryption
+            gunzip -f data/vinyl.db.gz
           fi
 
       - name: Crawl, match and build the site
@@ -61,22 +97,29 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           BROWSER_MODE: ${{ vars.BROWSER_MODE }}
-          # to read the "Find record stores here" requests waiting on Cloudflare
+          # members, store searches and looks waiting on Cloudflare
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VW_SECRET: ${{ secrets.VW_SECRET }}      # the owner's private key comes from it
         run: python vinyl.py daily site
 
       - name: Save the database for the next run
         if: always()
+        env:
+          VW_SECRET: ${{ secrets.VW_SECRET }}
         run: |
           if [ ! -f data/vinyl.db ]; then echo "No database to save."; exit 0; fi
+          if [ -z "$VW_SECRET" ]; then echo "VW_SECRET isn't set: not saving an unencrypted database."; exit 1; fi
           python -c "import sqlite3; c = sqlite3.connect('data/vinyl.db'); c.execute(\"VACUUM INTO 'data/upload.db'\")"
           gzip -c data/upload.db > data/vinyl.db.gz
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:VW_SECRET \
+            -in data/vinyl.db.gz -out data/vinyl.db.gz.enc
           if ! gh release view database > /dev/null 2>&1; then
             gh release create database --title "Database (updated daily)" --latest=false \
-              --notes "Saved by the Daily crawl workflow; read by the next run. Don't delete."
+              --notes "Saved by the Daily crawl workflow, encrypted; read by the next run. Don't delete."
           fi
-          gh release upload database data/vinyl.db.gz --clobber
+          gh release upload database data/vinyl.db.gz.enc --clobber
+          gh release delete-asset database vinyl.db.gz --yes 2> /dev/null || true   # the old unencrypted copy
 
       - name: Publish the map
         env:

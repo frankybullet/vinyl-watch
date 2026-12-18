@@ -1,11 +1,19 @@
 /*
  * Cloudflare Pages Function: /api/subscribe
- *   POST   {user, subscription}  -> remember this phone's push subscription for `user`
+ *   POST   {user, key, subscription} -> remember this phone's push subscription for member `user`
  *   DELETE {endpoint}            -> forget it
  * Subscriptions live in the KV store bound as SUBS (see push.py, which binds it
  * in wrangler.toml at deploy time and reads it in the daily run).
  */
 const USER = /^[A-Za-z0-9._-]{1,64}$/;
+const HEX32 = /^[a-f0-9]{32}$/;
+// A member of this Vinyl Watch: their username and private key (see members.py).
+async function isMember(env, user, key) {
+  if (typeof user !== "string" || !USER.test(user) || typeof key !== "string" || !HEX32.test(key)) return false;
+  const raw = await env.SUBS.get("member:" + user.toLowerCase());
+  if (!raw) return false;
+  try { return JSON.parse(raw).token === key; } catch { return false; }
+}
 // Only real browser push services may be stored as endpoints.
 const PUSH_HOSTS = [/(^|\.)push\.apple\.com$/, /^fcm\.googleapis\.com$/, /(^|\.)notify\.windows\.com$/,
                     /(^|\.)push\.services\.mozilla\.com$/];
@@ -44,10 +52,8 @@ export async function onRequestPost({ request, env }) {
       typeof keys.auth !== "string" || !B64URL.test(keys.auth) || keys.auth.length > 100) {
     return bad("not a valid push subscription");
   }
-  // Only usernames this site publishes.
-  const site = await env.ASSETS.fetch(new URL("/data/site.json", request.url)).then((r) => r.json()).catch(() => null);
-  const users = (site && site.users || []).map((u) => String(u).toLowerCase());
-  if (!users.includes(user.toLowerCase())) return bad("this username isn't on this Vinyl Watch", 404);
+  // Only members, with their private key.
+  if (!(await isMember(env, user, body.key))) return bad("this phone isn't signed in to this Vinyl Watch", 403);
   await env.SUBS.put(await keyFor(subscription.endpoint), JSON.stringify({
     user, created: new Date().toISOString(),
     subscription: { endpoint: subscription.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },

@@ -212,7 +212,7 @@ class FakeCF:
 
     def put(self, ns, key, value, ttl_days=60):
         self.kv[key] = value
-        self.writes.append((key, value["status"]))
+        self.writes.append((key, value.get("status")))
 
     def delete(self, ns, key):
         self.kv.pop(key)
@@ -278,12 +278,12 @@ const kv = new Map();
 const dispatched = [];
 globalThis.fetch = async (url, opts) => { dispatched.push([url, JSON.parse(opts.body), opts.headers.Authorization]); return new Response(null, { status: 204 }); };
 const env = { GITHUB_TOKEN: "tok", GITHUB_REPO: "me/vinyl-watch",
-              ASSETS: { fetch: async () => new Response(JSON.stringify({ users: ["Me"] })) },
               SUBS: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => kv.set(k, v) } };
+kv.set("member:me", JSON.stringify({ user: "Me", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }));
 const post = async (b) => { const r = await mod.onRequestPost({ request: new Request("https://x.dev/api/areas",
   { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }), env });
   return [r.status, await r.json()]; };
-const good = { lat: 48.86, lon: 2.37, radius_km: 3, user: "me" };
+const good = { lat: 48.86, lon: 2.37, radius_km: 3, user: "me", key: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
 const out = {};
 out.stranger = (await post({ ...good, user: "stranger" }))[0];
 out.noUser = (await post({ ...good, user: undefined }))[0];
@@ -459,7 +459,6 @@ const kv = new Map();   // key -> [value, metadata]
 const dispatched = [];
 globalThis.fetch = async (url) => { dispatched.push(url); return new Response(null, { status: 204 }); };
 const env = { GITHUB_TOKEN: "tok", GITHUB_REPO: "me/vinyl-watch",
-              ASSETS: { fetch: async () => new Response(JSON.stringify({ users: ["Me"] })) },
               SUBS: { get: async (k) => (kv.get(k) || [null])[0],
                       put: async (k, v, o) => kv.set(k, [v, (o || {}).metadata]),
                       list: async ({ prefix }) => ({ keys: [...kv].filter(([k]) => k.startsWith(prefix))
@@ -467,13 +466,16 @@ const env = { GITHUB_TOKEN: "tok", GITHUB_REPO: "me/vinyl-watch",
 const post = async (b) => { const r = await mod.onRequestPost({ request: new Request("https://x.dev/api/looks",
   { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }), env });
   return [r.status, await r.json()]; };
+kv.set("member:me", [JSON.stringify({ user: "Me", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })]);
+const K = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const out = {};
-out.stranger = (await post({ user: "nobody", lat: 40.74, lon: -73.98, radius_km: 5 }))[0];
-out.nyc = (await post({ user: "Me", lat: 40.74, lon: -73.98, radius_km: 5 }))[1];
-out.nycAgain = (await post({ user: "me", lat: 40.75, lon: -73.99, radius_km: 5 }))[1];
-out.mtl = (await post({ user: "me", lat: 45.52, lon: -73.58, radius_km: 5 }))[1];
+out.stranger = (await post({ user: "nobody", key: K, lat: 40.74, lon: -73.98, radius_km: 5 }))[0];
+out.wrongKey = (await post({ user: "me", key: "b".repeat(32), lat: 40.74, lon: -73.98, radius_km: 5 }))[0];
+out.nyc = (await post({ user: "Me", key: K, lat: 40.74, lon: -73.98, radius_km: 5 }))[1];
+out.nycAgain = (await post({ user: "me", key: K, lat: 40.75, lon: -73.99, radius_km: 5 }))[1];
+out.mtl = (await post({ user: "me", key: K, lat: 45.52, lon: -73.58, radius_km: 5 }))[1];
 out.keys = [...kv.keys()].filter((k) => k.startsWith("look:")).sort();
-for (let i = 0; i < 6; i++) await post({ user: "me", lat: 10 + i, lon: 10, radius_km: 5 });
+for (let i = 0; i < 6; i++) await post({ user: "me", key: K, lat: 10 + i, lon: 10, radius_km: 5 });
 out.dispatches = dispatched.length;
 console.log(JSON.stringify(out));
 """
@@ -486,7 +488,7 @@ def test_looks_function(tmp_path):
     t = tmp_path / "t.mjs"
     t.write_text(LOOKS_TEST)
     out = json.loads(subprocess.run([NODE, str(t), mod.as_uri()], capture_output=True, text=True, check=True).stdout)
-    assert out["stranger"] == 403
+    assert out["stranger"] == 403 and out["wrongKey"] == 403
     assert out["nyc"] == {"ok": True, "new_place": True, "started": True}      # a new place: a run starts
     assert out["nycAgain"] == {"ok": True, "new_place": False, "started": False}
     assert out["mtl"]["new_place"] and out["mtl"]["started"]
@@ -500,3 +502,99 @@ def test_looked_places_reads_kv(monkeypatch):
     assert areas.looked_places(cf) == [{"lat": 40.74, "lon": -73.98, "radius_km": 5.0}]
     assert areas.in_places({"lat": 40.70, "lon": -73.95}, areas.looked_places(cf))
     assert not areas.in_places({"lat": 45.52, "lon": -73.58}, areas.looked_places(cf))
+
+
+JOIN_TEST = r"""
+const mod = await import(process.argv[2]);
+const kv = new Map();
+const calls = [];
+globalThis.fetch = async (url, opts) => {
+  calls.push(String(url));
+  if (String(url).includes("api.github.com")) return new Response(null, { status: 204 });
+  if (url.endsWith("/users/nosuchuser")) return new Response("{}", { status: 404 });
+  if (url.includes("/users/PrivateGuy/wants")) return new Response("{}", { status: 403 });
+  const m = /\/users\/([^/?]+)$/.exec(url);
+  if (m) return new Response(JSON.stringify({ username: m[1] === "marie_dj" ? "Marie_DJ" : m[1] }));
+  return new Response(JSON.stringify({ wants: [] }));
+};
+const env = { GITHUB_TOKEN: "tok", GITHUB_REPO: "me/vinyl-watch",
+              SUBS: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => kv.set(k, v),
+                      list: async ({ prefix }) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }) } };
+const OWNER = "o".repeat(0) + "c".repeat(32);
+kv.set("member:boss", JSON.stringify({ user: "Boss", token: OWNER, admin: true }));
+const req = (method, body, q = "") => new Request("https://x.dev/api/join" + q,
+  method === "GET" ? undefined : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post = async (b) => { const r = await mod.onRequestPost({ request: req("POST", b), env }); return [r.status, await r.json()]; };
+const get = async (q) => { const r = await mod.onRequestGet({ request: req("GET", null, "?" + q), env }); return [r.status, await r.json()]; };
+const out = {};
+out.noSuch = (await post({ user: "nosuchuser" }))[0];
+out.private = (await post({ user: "PrivateGuy" }))[1].error.includes("private");
+const [s1, j1] = await post({ user: "marie_dj", note: "Marie <from> work" });
+out.ask = [s1, j1.status, j1.user, /^[a-f0-9]{32}$/.test(j1.claim)];
+out.askNotified = calls.filter((c) => c.includes("api.github.com")).length;
+out.stored = JSON.parse(kv.get("join:marie_dj")).note;
+out.pending = (await get(`user=marie_dj&claim=${j1.claim}`))[1].status;
+out.wrongClaim = (await get(`user=marie_dj&claim=${"d".repeat(32)}`))[1].status;
+out.notOwner = (await post({ user: "marie_dj", key: "e".repeat(32), action: "accept", target: "marie_dj" }))[0];
+const [, me] = await get(`user=boss&key=${OWNER}`);
+out.ownerSees = [me.admin, me.requests.map((r) => r.user)];
+out.stranger = (await get(`user=boss&key=${"f".repeat(32)}`))[1];
+const [sa, ja] = await post({ user: "boss", key: OWNER, action: "accept", target: "marie_dj" });
+out.accept = [sa, ja.started];
+const [, done] = await get(`user=marie_dj&claim=${j1.claim}`);
+out.approved = [done.status, done.user, done.key === JSON.parse(kv.get("member:marie_dj")).token];
+out.memberCheck = (await get(`user=marie_dj&key=${done.key}`))[1];
+await post({ user: "Spammer" });
+await post({ user: "boss", key: OWNER, action: "decline", target: "spammer" });
+out.declinedAgain = (await post({ user: "Spammer" }))[0];
+for (let i = 0; i < 10; i++) await post({ user: "user" + i });
+out.limit = (await post({ user: "another" }))[0];
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_join_function(tmp_path):
+    mod = tmp_path / "join.mjs"
+    shutil.copy(os.path.join(ROOT, "functions", "api", "join.js"), mod)
+    t = tmp_path / "t.mjs"
+    t.write_text(JOIN_TEST)
+    out = json.loads(subprocess.run([NODE, str(t), mod.as_uri()], capture_output=True, text=True, check=True).stdout)
+    assert out["noSuch"] == 400 and out["private"]
+    assert out["ask"] == [200, "pending", "Marie_DJ", True]          # Discogs' spelling of the name
+    assert out["askNotified"] == 1 and out["stored"] == "Marie  from  work"
+    assert out["pending"] == "pending" and out["wrongClaim"] == "unknown"
+    assert out["notOwner"] == 403
+    assert out["ownerSees"] == [True, ["Marie_DJ"]]
+    assert out["stranger"] == {"ok": True, "member": False}
+    assert out["accept"] == [200, True]
+    assert out["approved"] == ["approved", "Marie_DJ", True]
+    assert out["memberCheck"] == {"ok": True, "member": True, "admin": False, "user": "Marie_DJ"}
+    assert out["declinedAgain"] == 403
+    assert out["limit"] == 429
+
+
+def test_members_owner_and_join_notifications(monkeypatch):
+    import members
+    monkeypatch.setenv("DISCOGS_USERNAME", "Boss")
+    monkeypatch.setattr(members, "log", lambda m: None)
+    cf = FakeCF({"member:marie_dj": {"user": "Marie_DJ", "token": "b" * 32},
+                 "join:newbie": {"user": "Newbie", "note": "hi", "status": "pending", "notified": False},
+                 "join:old": {"user": "Old", "status": "declined"},
+                 "sub:1": {"user": "boss", "subscription": {"endpoint": "e1"}},
+                 "sub:2": {"user": "marie_dj", "subscription": {"endpoint": "e2"}}})
+    key = members.ensure_owner(cf, "ns", secret="s3cret")
+    assert key == members.owner_key("s3cret") and len(key) == 32 and key != members.owner_key("other")
+    assert cf.kv["member:boss"] == {"user": "Boss", "token": key, "admin": True, "joined": ""}
+    assert members.members(cf, "ns") == {"Marie_DJ": "b" * 32, "Boss": key}
+    sent = []
+    assert members.notify_joins(cf, sender=lambda sub, msg: sent.append((sub["endpoint"], msg["body"]))) == 1
+    assert sent == [("e1", "Newbie would like to join: “hi”. Tap to answer.")]   # only the owner's phone
+    assert cf.kv["join:newbie"]["notified"] is True
+    assert members.notify_joins(cf, sender=lambda *a: sent.append(a)) == 0      # told once
+
+
+def test_no_owner_key_without_the_secret(monkeypatch):
+    import members
+    monkeypatch.delenv("VW_SECRET", raising=False)
+    assert members.owner_key() == "" and members.ensure_owner(FakeCF({}), "ns", owner="Boss") is None

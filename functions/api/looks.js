@@ -1,6 +1,6 @@
 /*
  * Cloudflare Pages Function: /api/looks  (where the app is being used)
- *   POST {user, lat, lon, radius_km} -> "I'm looking here"
+ *   POST {user, key, lat, lon, radius_km} -> "I'm looking here"
  *
  * The daily run reads only the shops in places someone looked at in the last
  * LOOK_DAYS days (publish.py), so a city you've left stops being read. Looks
@@ -11,12 +11,20 @@
  * Looking at a place that isn't being read yet (no look of yours covers it)
  * starts the workflow straight away, so its shops are fresh within the hour:
  * at most RUNS_PER_DAY times a day. The run still reads each shop at most
- * once a day (crawl_every_hours). Only usernames this site publishes count.
+ * once a day (crawl_every_hours). Only members count (username + private key).
  */
 const LOOK_DAYS = 3;
 const RUNS_PER_DAY = 6;
 const MAX_RADIUS_KM = 50;
 const USER = /^[A-Za-z0-9._-]{1,64}$/;
+const HEX32 = /^[a-f0-9]{32}$/;
+// A member of this Vinyl Watch: their username and private key (see members.py).
+async function isMember(env, user, key) {
+  if (typeof user !== "string" || !USER.test(user) || typeof key !== "string" || !HEX32.test(key)) return false;
+  const raw = await env.SUBS.get("member:" + user.toLowerCase());
+  if (!raw) return false;
+  try { return JSON.parse(raw).token === key; } catch { return false; }
+}
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -34,10 +42,8 @@ export async function onRequestPost({ request, env }) {
   let b;
   try { b = await request.json(); } catch { return bad("expected JSON"); }
   if (!b || typeof b.user !== "string" || !USER.test(b.user)) return bad("no username");
-  const site = await env.ASSETS.fetch(new URL("/data/site.json", request.url)).then((r) => r.json()).catch(() => null);
-  const users = ((site && site.users) || []).map((u) => String(u).toLowerCase());
   const user = b.user.toLowerCase();
-  if (!users.includes(user)) return bad("not a user of this Vinyl Watch", 403);
+  if (!(await isMember(env, b.user, b.key))) return bad("not a member of this Vinyl Watch", 403);
   const lat = Number(b.lat), lon = Number(b.lon), radius = Number(b.radius_km);
   if (!Number.isFinite(lat) || Math.abs(lat) > 85 || !Number.isFinite(lon) || Math.abs(lon) > 180) return bad("not a valid place");
   if (!Number.isFinite(radius) || radius <= 0) return bad("not a valid distance");

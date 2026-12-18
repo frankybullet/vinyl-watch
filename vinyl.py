@@ -17,6 +17,7 @@ Vinyl Watch: central crawler, matching and search, from the command line.
   python vinyl.py push-setup               create the notifications store, write wrangler.toml
   python vinyl.py push-send [FILE]         send the app notifications queued by `daily`
   python vinyl.py push-test                send a test notification to every subscribed phone
+  python vinyl.py joins-notify             tell the owner's phone about new requests to join
   python vinyl.py daily [DIR] [--no-alerts]
                                            what the daily GitHub run does: copy the
                                            wantlists in users.yaml, crawl what's due,
@@ -54,6 +55,7 @@ def main(argv=None):
     d.add_argument("--no-alerts", action="store_true")
     d.add_argument("--push-file", default="data/pending_push.json")
     sub.add_parser("push-setup")
+    sub.add_parser("joins-notify")
     dv = sub.add_parser("discover")
     dv.add_argument("--near", required=True, help="LAT,LON")
     dv.add_argument("--radius", type=float, default=5)
@@ -93,6 +95,9 @@ def main(argv=None):
     elif args.cmd == "probe":
         import areas
         print(areas.probe(args.url))
+    elif args.cmd == "joins-notify":
+        import members
+        members.notify_joins()
     elif args.cmd in ("push-setup", "push-send", "push-test"):
         import push
         {"push-setup": push.setup, "push-test": push.send_test,

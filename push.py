@@ -83,8 +83,9 @@ class Cloudflare:
         return self.entries(ns, PREFIX)
 
     def put(self, ns, key, value, ttl_days=60):
+        """Store JSON under key; ttl_days=None keeps it for good."""
         self.call("PUT", f"/storage/kv/namespaces/{ns}/values/{key}",
-                  params={"expiration_ttl": int(ttl_days * 86400)},
+                  params={"expiration_ttl": int(ttl_days * 86400)} if ttl_days else None,
                   data=json.dumps(value, ensure_ascii=False).encode(), raw=True)
 
     def entries(self, ns, prefix):

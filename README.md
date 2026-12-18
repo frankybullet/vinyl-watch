@@ -160,7 +160,7 @@ From then on, it runs by itself at about 8 AM and 4 PM.
 ## The map online (v2)
 
 The **Daily crawl** workflow (`.github/workflows/crawl.yml`) runs every morning:
-it copies the wantlists in `users.yaml` from Discogs, reads each store once,
+it copies the members' wantlists from Discogs, reads each store once,
 matches, sends your ntfy/email alert for new records (if set up), and publishes
 the map to Cloudflare Pages. The old twice-daily checker no longer runs by itself.
 
@@ -182,8 +182,16 @@ the map to Cloudflare Pages. The old twice-daily checker no longer runs by itsel
 
 On your phone, open the address and use **Add to Home Screen** to get an app icon.
 
-**Friends:** add their Discogs username to `users.yaml` (their wantlist must be
-public), commit, push, and run the workflow (or wait for the next morning).
+**Members and privacy.** Add the GitHub secret `VW_SECRET` (a long random
+value): it encrypts the database saved on GitHub and gives you your private
+sign-in link (`https://vinyl-watch.pages.dev/#key=…&user=…`, open it once on
+your phone). Nobody else can see anyone's records.
+
+**Friends:** they open the map, go to **Options**, enter their Discogs username
+(their wantlist must be public) and tap **Ask to join**. You get a notification;
+tap it and choose **Accept** or **Decline** (also under Options → Requests to
+join). Once accepted they're in automatically, and their records show up within
+the hour.
 
 **Notifications on your phone (from the Vinyl Watch app)**
 1. Add the GitHub secret `VAPID_PRIVATE_KEY` (the private notification key).
